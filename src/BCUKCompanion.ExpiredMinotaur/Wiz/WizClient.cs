@@ -207,13 +207,16 @@ public sealed class WizClient
             }
 
             var ipAddress = received.RemoteEndPoint.Address.ToString();
-            if (!seenAddresses.Add(ipAddress))
+            if (seenAddresses.Contains(ipAddress))
             {
                 continue;
             }
 
+            // Only mark the address as seen once a reply parses, so a malformed reply
+            // doesn't hide a valid one that the same device sends afterwards.
             if (ParseDiscoveryReply(ipAddress, received.Buffer) is { } device)
             {
+                seenAddresses.Add(ipAddress);
                 yield return device;
             }
         }
