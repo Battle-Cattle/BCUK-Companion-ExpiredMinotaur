@@ -151,6 +151,25 @@ public sealed class WizClientTests
     }
 
     [Fact]
+    public async Task DiscoverAsync_YieldsADeviceWhoseValidReplyFollowsAnInvalidOne_Once()
+    {
+        using var device = new FakeWizDevice((_, _) => "not json");
+        device.AfterReply = client =>
+        {
+            device.Send("""{"result":{"moduleName":"ESP25_SHRGB_01"}}""", client);
+            device.Send("""{"result":{"moduleName":"ESP25_SHRGB_01"}}""", client); // a repeat
+        };
+
+        var found = new List<WizDiscoveredDevice>();
+        await foreach (var d in device.CreateClient().DiscoverAsync(TimeSpan.FromMilliseconds(800)))
+        {
+            found.Add(d);
+        }
+
+        Assert.Equal([new WizDiscoveredDevice("127.0.0.1", "ESP25_SHRGB_01")], found);
+    }
+
+    [Fact]
     public async Task DiscoverAsync_EndsEarlyWhenCancelled()
     {
         using var device = new FakeWizDevice((_, _) => null);
