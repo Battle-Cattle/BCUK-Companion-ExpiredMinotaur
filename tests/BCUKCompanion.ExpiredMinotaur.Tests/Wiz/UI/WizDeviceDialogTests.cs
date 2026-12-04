@@ -1,3 +1,4 @@
+using System.Windows;
 using System.Windows.Controls;
 using BCUKCompanion.ExpiredMinotaur.Wiz;
 using BCUKCompanion.ExpiredMinotaur.Wiz.UI;
@@ -90,7 +91,7 @@ public sealed class WizDeviceDialogTests
             var result = WpfTest.ShowDialog(dialog, async window =>
             {
                 var list = WpfTest.All<ListBox>(window).Single();
-                await WpfTest.WaitUntil(() => list.Items.Count > 0 && WpfTest.Texts(window).Any(t => t.StartsWith("Found")));
+                await WpfTest.WaitUntil(() => list.Items.Count > 0 && WpfTest.Texts(window).Any(t => t.StartsWith("Found 1 new device(s).")));
                 statuses.AddRange(WpfTest.Texts(window));
                 Assert.Equal("ESP10_SOCKET_06 - 127.0.0.1 (inferred: Plug)", list.Items[0]?.ToString());
 
@@ -102,7 +103,7 @@ public sealed class WizDeviceDialogTests
             });
 
             Assert.True(result);
-            Assert.Contains("Found 1 new device(s).", statuses);
+            Assert.Contains(statuses, t => t.StartsWith("Found 1 new device(s)."));
             var added = Assert.Single(dialog.AddedDevices);
             Assert.Equal(("127.0.0.1", WizDeviceType.Plug), (added.IpAddress, added.DeviceType));
         });
@@ -119,19 +120,41 @@ public sealed class WizDeviceDialogTests
 
             var result = WpfTest.ShowDialog(dialog, async window =>
             {
-                await WpfTest.WaitUntil(() => WpfTest.Texts(window).Contains("No new devices found."));
+                await WpfTest.WaitUntil(() => WpfTest.Texts(window).Any(t => t.StartsWith("No new devices found.")));
 
                 WpfTest.Click(window, "Rescan");
                 WpfTest.Click(window, "Rescan"); // ignored while the first rescan runs
                 Assert.Contains("Scanning local network...", WpfTest.Texts(window));
-                await WpfTest.WaitUntil(() => WpfTest.Texts(window).Contains("No new devices found."));
+                await WpfTest.WaitUntil(() => WpfTest.Texts(window).Any(t => t.StartsWith("No new devices found.")));
 
                 WpfTest.Click(window, "Close");
             });
 
             Assert.False(result);
             Assert.Empty(dialog.AddedDevices);
-            Assert.Equal(2, fake.Requests.Count);
+            Assert.True(fake.Requests.Count >= 2, "Each scan sends the request at least once.");
+        });
+    }
+
+    [SkippableFact]
+    public void DiscoverDialog_WrapsALongStatusWithinTheDialog()
+    {
+        WindowsOnly.Skip();
+        using var fake = new FakeWizDevice((_, _) => null);
+        WpfTest.Run(() =>
+        {
+            var dialog = new WizDiscoverDevicesDialog(fake.CreateClient(), []);
+
+            WpfTest.ShowDialog(dialog, async window =>
+            {
+                await WpfTest.WaitUntil(() => WpfTest.Texts(window).Any(t => t.Contains("no devices answered")));
+                var status = WpfTest.All<TextBlock>(window).Single(t => t.Text.Contains("no devices answered"));
+
+                Assert.Equal(TextWrapping.Wrap, status.TextWrapping);
+                Assert.True(status.ActualWidth <= window.ActualWidth, "The status text is wider than the dialog.");
+                Assert.True(status.ActualHeight > status.FontSize * 2, "The long status should wrap onto more than one line.");
+                WpfTest.Click(window, "Close");
+            });
         });
     }
 }

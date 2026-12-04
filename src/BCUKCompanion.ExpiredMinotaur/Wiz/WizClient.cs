@@ -37,13 +37,19 @@ public sealed class WizClient
     /// <summary>The port commands and discovery requests are sent to.</summary>
     private readonly int port;
 
-    /// <summary>Where discovery broadcasts its request.</summary>
-    private readonly IPAddress discoveryAddress;
+    /// <summary>Looks up where discovery sends its request; called per scan, as adapters come and go.</summary>
+    private readonly Func<IReadOnlyList<IPAddress>> discoveryTargets;
+
+    /// <summary>How long after one discovery send the next goes out.</summary>
+    private readonly TimeSpan discoveryResendInterval;
+
+    /// <summary>How many times discovery sends its request within the window; UDP is lossy and one lost datagram would hide a device.</summary>
+    private const int DiscoverySends = 3;
 
     /// <summary>How long a command keeps being resent before it fails, unless the caller passes its own timeout.</summary>
     public static readonly TimeSpan DefaultCommandTimeout = TimeSpan.FromSeconds(2);
-    /// <summary>How long discovery listens for replies, unless the caller passes its own window.</summary>
-    public static readonly TimeSpan DefaultDiscoveryWindow = TimeSpan.FromSeconds(3);
+    /// <summary>How long discovery listens for replies, unless the caller passes its own window; the request is resent every second of it.</summary>
+    public static readonly TimeSpan DefaultDiscoveryWindow = TimeSpan.FromSeconds(4);
 
     /// <summary>
     /// One request on the wire. Lowercase parameter names so System.Text.Json emits the exact
@@ -55,7 +61,7 @@ public sealed class WizClient
 
     /// <summary>Creates a client that talks to devices on the WiZ port and discovers them by LAN broadcast.</summary>
     public WizClient()
-        : this(WizPort, IPAddress.Broadcast)
+        : this(WizPort, WizDiscoveryTargets.ForThisMachine, TimeSpan.FromSeconds(1))
     {
     }
 
@@ -63,10 +69,23 @@ public sealed class WizClient
     /// <param name="port">The UDP port devices listen on.</param>
     /// <param name="discoveryAddress">Where <see cref="DiscoverAsync"/> sends its request.</param>
     internal WizClient(int port, IPAddress discoveryAddress)
+        : this(port, () => [discoveryAddress], TimeSpan.FromSeconds(1))
+    {
+    }
+
+    /// <summary>Creates a client with its own discovery targets and resend timing, so tests need no real adapters.</summary>
+    /// <param name="port">The UDP port devices listen on.</param>
+    /// <param name="discoveryTargets">Gives the addresses <see cref="DiscoverAsync"/> sends its request to.</param>
+    /// <param name="discoveryResendInterval">How long after one discovery send the next goes out.</param>
+    internal WizClient(int port, Func<IReadOnlyList<IPAddress>> discoveryTargets, TimeSpan discoveryResendInterval)
     {
         this.port = port;
-        this.discoveryAddress = discoveryAddress;
+        this.discoveryTargets = discoveryTargets;
+        this.discoveryResendInterval = discoveryResendInterval;
     }
+
+    /// <summary>How many networks a discovery scan sends its request to right now.</summary>
+    public int DiscoveryNetworkCount => discoveryTargets().Count;
 
     /// <summary>Sends a <c>setPilot</c> command (turn on/off, brightness, colour, …) to one device.</summary>
     /// <param name="ipAddress">The device's IP address.</param>
@@ -153,8 +172,8 @@ public sealed class WizClient
     }
 
     /// <summary>
-    /// Broadcasts <c>getSystemConfig</c> and yields each device that answers within the window,
-    /// once per address.
+    /// Broadcasts <c>getSystemConfig</c> to every target network, resending it during the window, and
+    /// yields each device that answers within the window, once per address.
     /// </summary>
     /// <param name="listenWindow">How long to listen; defaults to <see cref="DefaultDiscoveryWindow"/>.</param>
     /// <param name="cancellationToken">Ends discovery early.</param>
@@ -168,30 +187,51 @@ public sealed class WizClient
         };
 
         var requestBytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new WizRequest("getSystemConfig", new { })));
-        try
-        {
-            await udp.SendAsync(requestBytes, new IPEndPoint(discoveryAddress, port), cancellationToken).ConfigureAwait(false);
-        }
-        catch (SocketException)
-        {
-            yield break;
-        }
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         cts.CancelAfter(listenWindow ?? DefaultDiscoveryWindow);
+        var sender = SendDiscoveryRequestsAsync(udp, requestBytes, discoveryTargets(), cts.Token);
 
-        var seenAddresses = new HashSet<string>();
-
-        while (!cts.IsCancellationRequested)
+        try
         {
-            UdpReceiveResult received;
+            var seenAddresses = new HashSet<string>();
+
+            while (await ReceiveDiscoveryReplyAsync(udp, cts.Token).ConfigureAwait(false) is { } received)
+            {
+                var ipAddress = received.RemoteEndPoint.Address.ToString();
+
+                // Only mark the address as seen once a reply parses, so a malformed reply
+                // doesn't hide a valid one that the same device sends afterwards.
+                if (!seenAddresses.Contains(ipAddress)
+                    && ParseDiscoveryReply(ipAddress, received.Buffer) is { } device)
+                {
+                    seenAddresses.Add(ipAddress);
+                    yield return device;
+                }
+            }
+        }
+        finally
+        {
+            cts.Cancel();
+            await sender.ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Waits for the next datagram on the discovery socket, riding out the ICMP resets a broadcast provokes.</summary>
+    /// <param name="udp">The discovery socket.</param>
+    /// <param name="cancellationToken">Ends at the listen window's end or the caller's cancellation.</param>
+    /// <returns>The datagram, or null once the window has ended or been cancelled.</returns>
+    private static async Task<UdpReceiveResult?> ReceiveDiscoveryReplyAsync(UdpClient udp, CancellationToken cancellationToken)
+    {
+        while (!cancellationToken.IsCancellationRequested)
+        {
             try
             {
-                received = await udp.ReceiveAsync(cts.Token).ConfigureAwait(false);
+                return await udp.ReceiveAsync(cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
-                yield break;
+                return null;
             }
             catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionReset)
             {
@@ -200,25 +240,63 @@ public sealed class WizClient
                 // surfaces as a SocketException (WSAECONNRESET) on the shared socket's next
                 // ReceiveAsync. That's not a reason to give up on discovery — it says nothing
                 // about whether real Wiz devices are still about to reply — so skip it and keep
-                // listening until the overall discovery window (cts) elapses. Any other socket
+                // listening until the overall discovery window elapses. Any other socket
                 // error means the socket itself is no longer usable, so let it end discovery
                 // rather than spin retrying it.
-                continue;
             }
+        }
 
-            var ipAddress = received.RemoteEndPoint.Address.ToString();
-            if (seenAddresses.Contains(ipAddress))
-            {
-                continue;
-            }
+        return null;
+    }
 
-            // Only mark the address as seen once a reply parses, so a malformed reply
-            // doesn't hide a valid one that the same device sends afterwards.
-            if (ParseDiscoveryReply(ipAddress, received.Buffer) is { } device)
+    /// <summary>
+    /// Sends the discovery request to every target, <see cref="DiscoverySends"/> times, spaced by the resend
+    /// interval. A target that can't be sent to (no route on that adapter) is skipped, not fatal.
+    /// </summary>
+    /// <param name="udp">The socket replies come back to.</param>
+    /// <param name="requestBytes">The serialized request.</param>
+    /// <param name="targets">The addresses to send to.</param>
+    /// <param name="cancellationToken">Stops sending when the listen window ends.</param>
+    /// <returns>A task that completes when the last send is done or the token is canceled.</returns>
+    private async Task SendDiscoveryRequestsAsync(
+        UdpClient udp, byte[] requestBytes, IReadOnlyList<IPAddress> targets, CancellationToken cancellationToken)
+    {
+        try
+        {
+            for (var send = 0; send < DiscoverySends; send++)
             {
-                seenAddresses.Add(ipAddress);
-                yield return device;
+                if (send > 0)
+                {
+                    await Task.Delay(discoveryResendInterval, cancellationToken).ConfigureAwait(false);
+                }
+
+                foreach (var target in targets)
+                {
+                    await TrySendAsync(udp, requestBytes, new IPEndPoint(target, port), cancellationToken).ConfigureAwait(false);
+                }
             }
+        }
+        catch (OperationCanceledException)
+        {
+            // The window ended or the caller cancelled; nothing more to send.
+        }
+    }
+
+    /// <summary>Sends one datagram, ignoring a failure so one unreachable network doesn't stop the others.</summary>
+    /// <param name="udp">The socket to send from.</param>
+    /// <param name="bytes">The datagram.</param>
+    /// <param name="endpoint">Where to send it.</param>
+    /// <param name="cancellationToken">Cancels the send.</param>
+    /// <returns>A task that completes once the send has been attempted.</returns>
+    private static async Task TrySendAsync(UdpClient udp, byte[] bytes, IPEndPoint endpoint, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await udp.SendAsync(bytes, endpoint, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is SocketException or ObjectDisposedException)
+        {
+            Debug.WriteLine($"Wiz discovery send to {endpoint} failed: {ex.Message}");
         }
     }
 
