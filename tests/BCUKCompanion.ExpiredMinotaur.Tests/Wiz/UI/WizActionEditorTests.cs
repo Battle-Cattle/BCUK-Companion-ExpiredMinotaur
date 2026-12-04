@@ -153,13 +153,27 @@ public sealed class WizActionEditorTests
             {
                 editor.Load(action);
                 host.UpdateLayout();
-                widths.AddRange(WpfTest.All<Slider>(editor.View).Select(s => s.ActualWidth).Where(w => w > 0));
+                widths.AddRange(WpfTest.All<Slider>(editor.View).Where(IsShown).Select(s => s.ActualWidth));
             }
 
             Assert.Equal(5, widths.Count);
             Assert.All(widths, w => Assert.Equal(widths[0], w, 1));
             Assert.True(widths[0] > 200, $"Sliders were {widths[0]} wide in a 400 wide editor.");
         });
+    }
+
+    /// <summary>Whether the element and every ancestor are Visible (IsVisible needs a shown window, which this test avoids).</summary>
+    private static bool IsShown(FrameworkElement element)
+    {
+        for (DependencyObject? node = element; node is not null; node = LogicalTreeHelper.GetParent(node))
+        {
+            if (node is UIElement { Visibility: not Visibility.Visible })
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static (ComboBox Device, ComboBox Kind) Combos(WizActionEditor editor)
