@@ -116,7 +116,7 @@ public sealed class WizDiscoverDevicesDialog : Window
 
             items.AddRange(found);
             resultsList.ItemsSource = items;
-            statusText.Text = items.Count == 0 ? "No new devices found." : $"Found {items.Count} new device(s).";
+            statusText.Text = WizDiscoveryStatus.Describe(client.DiscoveryNetworkCount, replies.Count, items.Count);
         }
         catch (Exception ex)
         {

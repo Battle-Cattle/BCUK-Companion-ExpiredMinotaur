@@ -147,7 +147,8 @@ public sealed class WizClientTests
         }
 
         Assert.Equal([new WizDiscoveredDevice("127.0.0.1", "ESP25_SHRGB_01")], found);
-        Assert.Equal("""{"method":"getSystemConfig","params":{}}""", Assert.Single(device.Requests));
+        Assert.All(device.Requests, r => Assert.Equal("""{"method":"getSystemConfig","params":{}}""", r));
+        Assert.NotEmpty(device.Requests);
     }
 
     [Fact]
@@ -199,5 +200,60 @@ public sealed class WizClientTests
         }
 
         Assert.Empty(found);
+    }
+
+    private const string SystemConfigReply = """{"result":{"moduleName":"ESP25_SHRGB_01"}}""";
+
+    private static async Task<List<WizDiscoveredDevice>> Discover(WizClient client, TimeSpan window)
+    {
+        var found = new List<WizDiscoveredDevice>();
+        await foreach (var d in client.DiscoverAsync(window))
+        {
+            found.Add(d);
+        }
+
+        return found;
+    }
+
+    [Fact]
+    public async Task DiscoverAsync_FindsADeviceWhoseFirstRequestWasDropped()
+    {
+        using var device = new FakeWizDevice((_, n) => n == 1 ? null : SystemConfigReply);
+        var client = new WizClient(device.Port, () => [IPAddress.Loopback], TimeSpan.FromMilliseconds(100));
+
+        var found = await Discover(client, TimeSpan.FromMilliseconds(1000));
+
+        Assert.Equal([new WizDiscoveredDevice("127.0.0.1", "ESP25_SHRGB_01")], found);
+    }
+
+    [Fact]
+    public async Task DiscoverAsync_ResendsTheRequestDuringTheWindow()
+    {
+        using var device = new FakeWizDevice((_, _) => null);
+        var client = new WizClient(device.Port, () => [IPAddress.Loopback], TimeSpan.FromMilliseconds(100));
+
+        await Discover(client, TimeSpan.FromMilliseconds(1000));
+
+        Assert.Equal(3, device.Requests.Count);
+    }
+
+    [Fact]
+    public async Task DiscoverAsync_SendsToEveryTarget_AndYieldsADeviceAnsweringEachOnlyOnce()
+    {
+        using var device = new FakeWizDevice((_, _) => SystemConfigReply);
+        var client = new WizClient(device.Port, () => [IPAddress.Loopback, IPAddress.Loopback], TimeSpan.FromMilliseconds(100));
+
+        var found = await Discover(client, TimeSpan.FromMilliseconds(1000));
+
+        Assert.Equal(6, device.Requests.Count); // 2 targets x 3 sends
+        Assert.Single(found);
+    }
+
+    [Fact]
+    public void DiscoveryNetworkCount_IsTheNumberOfTargets()
+    {
+        var client = new WizClient(38899, () => [IPAddress.Loopback, IPAddress.Broadcast, IPAddress.Parse("192.168.1.255")], TimeSpan.Zero);
+
+        Assert.Equal(3, client.DiscoveryNetworkCount);
     }
 }
