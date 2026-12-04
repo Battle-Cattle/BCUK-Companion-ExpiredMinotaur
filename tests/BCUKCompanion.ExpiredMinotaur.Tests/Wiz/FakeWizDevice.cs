@@ -12,12 +12,13 @@ namespace BCUKCompanion.ExpiredMinotaur.Tests.Wiz;
 /// </summary>
 internal sealed class FakeWizDevice : IDisposable
 {
-    private readonly UdpClient socket = new(new IPEndPoint(IPAddress.Loopback, 0));
+    private readonly UdpClient socket;
     private readonly CancellationTokenSource stop = new();
     private readonly Task loop;
 
-    public FakeWizDevice(Func<string, int, string?> reply)
+    public FakeWizDevice(Func<string, int, string?> reply, IPAddress? address = null, int port = 0)
     {
+        socket = new UdpClient(new IPEndPoint(address ?? IPAddress.Loopback, port));
         Reply = reply;
         loop = Task.Run(ListenAsync);
     }
@@ -32,7 +33,7 @@ internal sealed class FakeWizDevice : IDisposable
 
     public int Port => (socket.Client.LocalEndPoint as IPEndPoint ?? throw new InvalidOperationException("The socket isn't bound.")).Port;
 
-    public string IpAddress => IPAddress.Loopback.ToString();
+    public string IpAddress => (socket.Client.LocalEndPoint as IPEndPoint ?? throw new InvalidOperationException("The socket isn't bound.")).Address.ToString();
 
     public WizClient CreateClient() => new(Port, IPAddress.Loopback);
 

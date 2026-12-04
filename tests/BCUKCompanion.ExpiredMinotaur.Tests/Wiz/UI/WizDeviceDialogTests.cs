@@ -1,3 +1,4 @@
+using System.Windows;
 using System.Windows.Controls;
 using BCUKCompanion.ExpiredMinotaur.Wiz;
 using BCUKCompanion.ExpiredMinotaur.Wiz.UI;
@@ -132,6 +133,28 @@ public sealed class WizDeviceDialogTests
             Assert.False(result);
             Assert.Empty(dialog.AddedDevices);
             Assert.True(fake.Requests.Count >= 2, "Each scan sends the request at least once.");
+        });
+    }
+
+    [SkippableFact]
+    public void DiscoverDialog_WrapsALongStatusWithinTheDialog()
+    {
+        WindowsOnly.Skip();
+        using var fake = new FakeWizDevice((_, _) => null);
+        WpfTest.Run(() =>
+        {
+            var dialog = new WizDiscoverDevicesDialog(fake.CreateClient(), []);
+
+            WpfTest.ShowDialog(dialog, async window =>
+            {
+                await WpfTest.WaitUntil(() => WpfTest.Texts(window).Any(t => t.Contains("no devices answered")));
+                var status = WpfTest.All<TextBlock>(window).Single(t => t.Text.Contains("no devices answered"));
+
+                Assert.Equal(TextWrapping.Wrap, status.TextWrapping);
+                Assert.True(status.ActualWidth <= window.ActualWidth, "The status text is wider than the dialog.");
+                Assert.True(status.ActualHeight > status.FontSize * 2, "The long status should wrap onto more than one line.");
+                WpfTest.Click(window, "Close");
+            });
         });
     }
 }

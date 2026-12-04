@@ -29,7 +29,7 @@ public sealed class WizDiscoverDevicesDialog : Window
 
     private readonly WizClient client;
     private readonly ListBox resultsList = new() { Margin = new Thickness(0, 0, 0, 8), MinHeight = 160 };
-    private readonly TextBlock statusText = new() { Margin = new Thickness(0, 0, 0, 8) };
+    private readonly TextBlock statusText = new() { Margin = new Thickness(0, 0, 0, 8), TextWrapping = TextWrapping.Wrap };
     private readonly List<DiscoveredItem> items = [];
     private readonly List<WizDiscoveredDevice> replies = [];
     private bool isScanning;
