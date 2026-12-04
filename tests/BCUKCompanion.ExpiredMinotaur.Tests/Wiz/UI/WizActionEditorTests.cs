@@ -120,7 +120,7 @@ public sealed class WizActionEditorTests
             var visible = panels.Where(p => p.Visibility == Visibility.Visible).Select(p => ((TextBlock)p.Children[0]).Text);
             Assert.Contains("Color", visible);
             Assert.DoesNotContain("Brightness", visible);
-            var swatch = WpfTest.All<Border>(editor.View).Single();
+            var swatch = WpfTest.All<Border>(editor.View).Single(b => b.Width == 32);
             Assert.Equal(Color.FromRgb(1, 2, 3), ((SolidColorBrush)swatch.Background).Color);
 
             editor.Load(new WizSetBrightnessAction { DeviceId = ColorLight.Id, Brightness = 55 });
@@ -129,6 +129,51 @@ public sealed class WizActionEditorTests
             editor.Load(new WizSetColorTemperatureAction { DeviceId = ColorLight.Id, ColorTemperatureKelvin = 2700 });
             Assert.Contains("2700K", WpfTest.Texts(editor.View));
         });
+    }
+
+    [SkippableFact]
+    public void Sliders_AllGetTheSameWidth_WellAboveTheirValueText()
+    {
+        WindowsOnly.Skip();
+        WpfTest.Run(() =>
+        {
+            var editor = new WizActionEditor([ColorLight]);
+            var host = new Grid { Width = 400, Height = 300 };
+            host.Children.Add(editor.View);
+            host.Measure(new Size(400, 300));
+            host.Arrange(new Rect(0, 0, 400, 300));
+
+            var widths = new List<double>();
+            foreach (var action in new IEventAction[]
+            {
+                new WizSetBrightnessAction { DeviceId = ColorLight.Id },
+                new WizSetColorAction { DeviceId = ColorLight.Id },
+                new WizSetColorTemperatureAction { DeviceId = ColorLight.Id },
+            })
+            {
+                editor.Load(action);
+                host.UpdateLayout();
+                widths.AddRange(WpfTest.All<Slider>(editor.View).Where(IsShown).Select(s => s.ActualWidth));
+            }
+
+            Assert.Equal(5, widths.Count);
+            Assert.All(widths, w => Assert.Equal(widths[0], w, 0.5));
+            Assert.True(widths[0] > 200, $"Sliders were {widths[0]} wide in a 400 wide editor.");
+        });
+    }
+
+    /// <summary>Whether the element and every ancestor are Visible (IsVisible needs a shown window, which this test avoids).</summary>
+    private static bool IsShown(FrameworkElement element)
+    {
+        for (DependencyObject? node = element; node is not null; node = LogicalTreeHelper.GetParent(node))
+        {
+            if (node is UIElement { Visibility: not Visibility.Visible })
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static (ComboBox Device, ComboBox Kind) Combos(WizActionEditor editor)
