@@ -153,7 +153,7 @@ public sealed class WizActionEditorTests
             {
                 editor.Load(action);
                 host.UpdateLayout();
-                widths.AddRange(WpfTest.All<Slider>(editor.View).Where(s => s.IsVisible).Select(s => s.ActualWidth));
+                widths.AddRange(WpfTest.All<Slider>(editor.View).Select(s => s.ActualWidth).Where(w => w > 0));
             }
 
             Assert.Equal(5, widths.Count);
