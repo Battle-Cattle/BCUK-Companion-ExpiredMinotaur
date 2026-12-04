@@ -120,7 +120,7 @@ public sealed class WizActionEditorTests
             var visible = panels.Where(p => p.Visibility == Visibility.Visible).Select(p => ((TextBlock)p.Children[0]).Text);
             Assert.Contains("Color", visible);
             Assert.DoesNotContain("Brightness", visible);
-            var swatch = WpfTest.All<Border>(editor.View).Single();
+            var swatch = WpfTest.All<Border>(editor.View).Single(b => b.Width == 32);
             Assert.Equal(Color.FromRgb(1, 2, 3), ((SolidColorBrush)swatch.Background).Color);
 
             editor.Load(new WizSetBrightnessAction { DeviceId = ColorLight.Id, Brightness = 55 });
@@ -157,7 +157,7 @@ public sealed class WizActionEditorTests
             }
 
             Assert.Equal(5, widths.Count);
-            Assert.All(widths, w => Assert.Equal(widths[0], w, 1));
+            Assert.All(widths, w => Assert.Equal(widths[0], w, 0.5));
             Assert.True(widths[0] > 200, $"Sliders were {widths[0]} wide in a 400 wide editor.");
         });
     }

@@ -236,31 +236,27 @@ public sealed class WizActionEditor : EventActionEditor
         colorTempPanel.Visibility = kind == SetColorTemperatureOption.Kind ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    /// <summary>Width of the label column left of every slider.</summary>
+    private const double SliderLabelColumnWidth = 16;
+
+    /// <summary>Width of the value/preview column right of every slider.</summary>
+    private const double SliderValueColumnWidth = 48;
+
     /// <summary>
-    /// Builds one slider row. The slider is added last so <see cref="DockPanel.LastChildFill"/> gives it all
-    /// the width the docked label and value/preview leave over, the same in every row.
+    /// Builds one slider row. The label and value columns have the same fixed width in every row and the
+    /// slider is added last, so <see cref="DockPanel.LastChildFill"/> gives every slider the same width.
     /// </summary>
     /// <param name="slider">The slider, which fills the row.</param>
-    /// <param name="left">A label docked to the row's left edge, or null for none.</param>
-    /// <param name="right">A value text or preview docked to the row's right edge, or null for none.</param>
+    /// <param name="left">A label shown in the left column, or null to leave it empty.</param>
+    /// <param name="right">A value text or preview shown in the right column, or null to leave it empty.</param>
     /// <returns>The row.</returns>
     private static DockPanel SliderRow(Slider slider, UIElement? left, UIElement? right)
     {
-        var row = new DockPanel();
-        if (left is not null)
-        {
-            DockPanel.SetDock(left, Dock.Left);
-            row.Children.Add(left);
-        }
-
-        if (right is not null)
-        {
-            DockPanel.SetDock(right, Dock.Right);
-            row.Children.Add(right);
-        }
-
-        row.Children.Add(slider);
-        return row;
+        var leftColumn = new Border { Width = SliderLabelColumnWidth, Child = left };
+        var rightColumn = new Border { Width = SliderValueColumnWidth, Child = right };
+        DockPanel.SetDock(leftColumn, Dock.Left);
+        DockPanel.SetDock(rightColumn, Dock.Right);
+        return new DockPanel { Children = { leftColumn, rightColumn, slider } };
     }
 
     /// <summary>Previews the color the R/G/B sliders currently describe.</summary>
