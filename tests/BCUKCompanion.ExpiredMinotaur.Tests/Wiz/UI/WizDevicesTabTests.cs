@@ -239,7 +239,7 @@ public sealed class WizDevicesTabTests
             rig.Devices.Add(known);
             rig.Tab.ShowDialogWindow = window => WpfTest.ShowDialog(window, async dialog =>
             {
-                await WpfTest.WaitUntil(() => WpfTest.Texts(dialog).Contains("No new devices found."));
+                await WpfTest.WaitUntil(() => WpfTest.Texts(dialog).Any(t => t.StartsWith("No new devices found.")));
                 WpfTest.Click(dialog, "Close");
             });
 
