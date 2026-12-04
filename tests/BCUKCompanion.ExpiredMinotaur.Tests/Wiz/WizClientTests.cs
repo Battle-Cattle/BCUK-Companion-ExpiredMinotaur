@@ -256,4 +256,20 @@ public sealed class WizClientTests
 
         Assert.Equal(3, client.DiscoveryNetworkCount);
     }
+
+    [Fact]
+    public async Task DiscoverAsync_WithAnAlreadyCancelledToken_YieldsNothing()
+    {
+        using var device = new FakeWizDevice((_, _) => SystemConfigReply);
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+
+        var found = new List<WizDiscoveredDevice>();
+        await foreach (var d in device.CreateClient().DiscoverAsync(TimeSpan.FromSeconds(5), cts.Token))
+        {
+            found.Add(d);
+        }
+
+        Assert.Empty(found);
+    }
 }
