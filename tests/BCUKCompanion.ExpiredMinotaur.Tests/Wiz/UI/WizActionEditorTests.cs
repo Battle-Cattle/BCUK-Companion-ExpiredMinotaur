@@ -131,6 +131,37 @@ public sealed class WizActionEditorTests
         });
     }
 
+    [SkippableFact]
+    public void Sliders_AllGetTheSameWidth_WellAboveTheirValueText()
+    {
+        WindowsOnly.Skip();
+        WpfTest.Run(() =>
+        {
+            var editor = new WizActionEditor([ColorLight]);
+            var host = new Grid { Width = 400, Height = 300 };
+            host.Children.Add(editor.View);
+            host.Measure(new Size(400, 300));
+            host.Arrange(new Rect(0, 0, 400, 300));
+
+            var widths = new List<double>();
+            foreach (var action in new IEventAction[]
+            {
+                new WizSetBrightnessAction { DeviceId = ColorLight.Id },
+                new WizSetColorAction { DeviceId = ColorLight.Id },
+                new WizSetColorTemperatureAction { DeviceId = ColorLight.Id },
+            })
+            {
+                editor.Load(action);
+                host.UpdateLayout();
+                widths.AddRange(WpfTest.All<Slider>(editor.View).Where(s => s.IsVisible).Select(s => s.ActualWidth));
+            }
+
+            Assert.Equal(5, widths.Count);
+            Assert.All(widths, w => Assert.Equal(widths[0], w, 1));
+            Assert.True(widths[0] > 200, $"Sliders were {widths[0]} wide in a 400 wide editor.");
+        });
+    }
+
     private static (ComboBox Device, ComboBox Kind) Combos(WizActionEditor editor)
     {
         var combos = WpfTest.All<ComboBox>(editor.View).ToList();
