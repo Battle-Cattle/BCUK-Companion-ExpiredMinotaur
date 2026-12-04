@@ -75,10 +75,9 @@ public sealed class WizActionEditor : EventActionEditor
             Children =
             {
                 new TextBlock { Text = "Brightness" },
-                new DockPanel { Children = { brightnessSlider, brightnessValueText } },
+                SliderRow(brightnessSlider, null, brightnessValueText),
             },
         };
-        DockPanel.SetDock(brightnessValueText, Dock.Right);
 
         rSlider.ValueChanged += (_, _) => UpdateColorSwatch();
         gSlider.ValueChanged += (_, _) => UpdateColorSwatch();
@@ -90,16 +89,11 @@ public sealed class WizActionEditor : EventActionEditor
             Children =
             {
                 new TextBlock { Text = "Color" },
-                new DockPanel { Children = { new TextBlock { Text = "R", Width = 16 }, rSlider } },
-                new DockPanel { Children = { new TextBlock { Text = "G", Width = 16 }, gSlider } },
-                new DockPanel { Children = { new TextBlock { Text = "B", Width = 16 }, bSlider, colorSwatch } },
+                SliderRow(rSlider, new TextBlock { Text = "R", Width = 16 }, null),
+                SliderRow(gSlider, new TextBlock { Text = "G", Width = 16 }, null),
+                SliderRow(bSlider, new TextBlock { Text = "B", Width = 16 }, colorSwatch),
             },
         };
-        foreach (var dock in colorPanel.Children.OfType<DockPanel>())
-        {
-            DockPanel.SetDock(dock.Children[0], Dock.Left);
-        }
-        DockPanel.SetDock(colorSwatch, Dock.Right);
 
         colorTempSlider.ValueChanged += (_, _) => colorTempValueText.Text = $"{(int)colorTempSlider.Value}K";
         colorTempValueText.Text = $"{(int)colorTempSlider.Value}K";
@@ -109,10 +103,9 @@ public sealed class WizActionEditor : EventActionEditor
             Children =
             {
                 new TextBlock { Text = "Color Temperature" },
-                new DockPanel { Children = { colorTempSlider, colorTempValueText } },
+                SliderRow(colorTempSlider, null, colorTempValueText),
             },
         };
-        DockPanel.SetDock(colorTempValueText, Dock.Right);
 
         View = new StackPanel
         {
@@ -241,6 +234,29 @@ public sealed class WizActionEditor : EventActionEditor
         brightnessPanel.Visibility = kind == SetBrightnessOption.Kind ? Visibility.Visible : Visibility.Collapsed;
         colorPanel.Visibility = kind == SetColorOption.Kind ? Visibility.Visible : Visibility.Collapsed;
         colorTempPanel.Visibility = kind == SetColorTemperatureOption.Kind ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>Width of the label column left of every slider.</summary>
+    private const double SliderLabelColumnWidth = 16;
+
+    /// <summary>Width of the value/preview column right of every slider.</summary>
+    private const double SliderValueColumnWidth = 48;
+
+    /// <summary>
+    /// Builds one slider row. The label and value columns have the same fixed width in every row and the
+    /// slider is added last, so <see cref="DockPanel.LastChildFill"/> gives every slider the same width.
+    /// </summary>
+    /// <param name="slider">The slider, which fills the row.</param>
+    /// <param name="left">A label shown in the left column, or null to leave it empty.</param>
+    /// <param name="right">A value text or preview shown in the right column, or null to leave it empty.</param>
+    /// <returns>The row.</returns>
+    private static DockPanel SliderRow(Slider slider, UIElement? left, UIElement? right)
+    {
+        var leftColumn = new Border { Width = SliderLabelColumnWidth, Child = left };
+        var rightColumn = new Border { Width = SliderValueColumnWidth, Child = right };
+        DockPanel.SetDock(leftColumn, Dock.Left);
+        DockPanel.SetDock(rightColumn, Dock.Right);
+        return new DockPanel { Children = { leftColumn, rightColumn, slider } };
     }
 
     /// <summary>Previews the color the R/G/B sliders currently describe.</summary>
