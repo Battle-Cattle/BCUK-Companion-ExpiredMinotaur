@@ -23,7 +23,7 @@ updates:
       - battle-cattle-github
       - nuget-org
     schedule:
-      interval: "weekly"
+      interval: "daily"
     open-pull-requests-limit: 10
     groups:
       # Core and the Shell ship together; bump both in one PR (CLAUDE.md "Versioning"). Before
