@@ -19,6 +19,8 @@ registries:
 updates:
   - package-ecosystem: "nuget"
     directory: "/"
+    assignees:
+      - "ExpiredMinotaur"
     registries:
       - battle-cattle-github
       - nuget-org
@@ -43,6 +45,8 @@ updates:
 
   - package-ecosystem: "github-actions"
     directory: "/"
+    assignees:
+      - "ExpiredMinotaur"
     schedule:
       interval: "weekly"
     groups:
