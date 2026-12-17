@@ -56,8 +56,12 @@ public sealed class WizDeviceRelocator
         }
 
         var moved = device with { IpAddress = address };
-        Save(device, moved);
-        Relocated?.Invoke(this, new WizDeviceRelocated(device.Id, device.IpAddress, address));
+        if (Save(device, moved))
+        {
+            // Not raised when the saved record was rebound meanwhile: an open window must not adopt (and save) this move.
+            Relocated?.Invoke(this, new WizDeviceRelocated(device.Id, device.IpAddress, address));
+        }
+
         return moved;
     }
 
@@ -85,13 +89,19 @@ public sealed class WizDeviceRelocator
     /// </summary>
     /// <param name="searched">The device as it was when the search started.</param>
     /// <param name="moved">The device at its new address.</param>
-    private void Save(WizDevice searched, WizDevice moved)
+    /// <returns>False when the saved record had been rebound to another address or MAC meanwhile (nothing written); otherwise true, even if the write failed.</returns>
+    private bool Save(WizDevice searched, WizDevice moved)
     {
         try
         {
             var config = store.Load();
             var index = config.Devices.FindIndex(d => d.Id == moved.Id);
-            if (index >= 0 && StillBoundTo(config.Devices[index], searched))
+            if (index >= 0 && !StillBoundTo(config.Devices[index], searched))
+            {
+                return false;
+            }
+
+            if (index >= 0)
             {
                 config.Devices[index] = config.Devices[index] with { IpAddress = moved.IpAddress };
                 store.Save(config);
@@ -101,6 +111,8 @@ public sealed class WizDeviceRelocator
         {
             Debug.WriteLine($"Couldn't save Wiz device '{moved.Name}' at its new address {moved.IpAddress}: {ex.Message}");
         }
+
+        return true;
     }
 
     /// <summary>Whether a saved record still has the address and MAC a search was made for.</summary>

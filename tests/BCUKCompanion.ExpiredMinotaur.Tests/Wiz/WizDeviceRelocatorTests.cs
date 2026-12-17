@@ -73,11 +73,14 @@ public sealed class WizDeviceRelocatorTests : IDisposable
         }
 
         var relocator = new WizDeviceRelocator(DiscoverAfterEdit, store);
+        var raised = new List<WizDeviceRelocated>();
+        relocator.Relocated += (_, e) => raised.Add(e);
 
         var moved = await relocator.RelocateAsync(device, CancellationToken.None);
 
         Assert.Equal("192.168.1.45", moved?.IpAddress);
         Assert.Equal(edited, Assert.Single(store.Load().Devices));
+        Assert.Empty(raised);
     }
 
     [Fact]
