@@ -41,6 +41,11 @@ public abstract class WizDeviceActionBase : IEventAction
         }
 
         var errors = new List<string>();
+        if (!WizAddress.IsValid(device.IpAddress))
+        {
+            errors.Add(InvalidIpMessage(device));
+        }
+
         if (device.DeviceType == WizDeviceType.Plug && !SupportsPlugs)
         {
             errors.Add($"Plugs do not support {Kind}.");
@@ -57,13 +62,17 @@ public abstract class WizDeviceActionBase : IEventAction
     /// <param name="context">Must provide a <see cref="WizActionContext"/>.</param>
     /// <param name="cancellationToken">Cancels the command.</param>
     /// <returns>Whether the device accepted the command, at its saved address or its new one.</returns>
-    /// <exception cref="InvalidOperationException">The context has no Wiz context, or the device no longer exists.</exception>
+    /// <exception cref="InvalidOperationException">The context has no Wiz context, or the device no longer exists or has an invalid IP address.</exception>
     public async Task<bool> ExecuteAsync(IEventActionContext context, CancellationToken cancellationToken)
     {
         var wiz = context.GetService<WizActionContext>()
             ?? throw new InvalidOperationException("Wiz action context not available.");
         var device = wiz.ResolveDevice(DeviceId)
             ?? throw new InvalidOperationException("Device not found.");
+        if (!WizAddress.IsValid(device.IpAddress))
+        {
+            throw new InvalidOperationException(InvalidIpMessage(device));
+        }
 
         if (await SendAsync(wiz.Client, device, cancellationToken).ConfigureAwait(false))
         {
@@ -74,6 +83,12 @@ public abstract class WizDeviceActionBase : IEventAction
         return await wiz.RelocateAsync(device, cancellationToken).ConfigureAwait(false) is { } moved
             && await SendAsync(wiz.Client, moved, cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>The message for a device whose saved IP address can't be used.</summary>
+    /// <param name="device">The device with the invalid address.</param>
+    /// <returns>A message naming the device and its invalid address.</returns>
+    private static string InvalidIpMessage(WizDevice device) =>
+        $"Device '{device.Name}' has an invalid IP address '{device.IpAddress}'. Edit the device to fix it.";
 
     /// <summary>The action-specific part of <see cref="Describe"/>, e.g. "SetBrightness 50%".</summary>
     /// <returns>The text shown after the device name.</returns>

@@ -55,31 +55,27 @@ public sealed class ActionsConfigStoreTests : IDisposable
     }
 
     [Fact]
-    public void Load_DeviceWithInvalidIp_IsDropped()
+    public void LoadSaveLoad_DeviceWithInvalidIp_IsKept()
     {
         var good = new WizDevice(DeviceId, "Desk", "192.168.1.20", WizDeviceType.Light, true, true, true);
         var bad = new WizDevice(Guid.NewGuid(), "Typo", "lamp.local", WizDeviceType.Light, true, true, true);
-        var alsoGood = good with { Id = Guid.NewGuid(), IpAddress = "10.0.0.5" };
-        store.Save(new ActionsConfig { Devices = [good, bad, alsoGood] });
+        store.Save(new ActionsConfig { Devices = [good, bad] });
 
-        var config = store.Load();
+        store.Save(store.Load());
 
-        Assert.Equal([good, alsoGood], config.Devices);
+        Assert.Equal([good, bad], store.Load().Devices);
     }
 
     [Theory]
     [InlineData("192.168.1")]
     [InlineData("10.5")]
     [InlineData("3232235777")]
-    public void Load_DeviceWithShorthandIp_IsDropped(string shorthand)
+    public void Load_DeviceWithShorthandIp_IsKept(string shorthand)
     {
-        var good = new WizDevice(DeviceId, "Desk", "192.168.1.20", WizDeviceType.Light, true, true, true);
-        var typo = good with { Id = Guid.NewGuid(), Name = "Typo", IpAddress = shorthand };
-        store.Save(new ActionsConfig { Devices = [good, typo] });
+        var typo = new WizDevice(DeviceId, "Typo", shorthand, WizDeviceType.Light, true, true, true);
+        store.Save(new ActionsConfig { Devices = [typo] });
 
-        var config = store.Load();
-
-        Assert.Equal([good], config.Devices);
+        Assert.Equal([typo], store.Load().Devices);
     }
 
     [Fact]

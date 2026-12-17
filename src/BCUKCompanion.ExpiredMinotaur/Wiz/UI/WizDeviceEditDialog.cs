@@ -20,7 +20,7 @@ public sealed class WizDeviceEditDialog : Window
 
     private readonly Guid id;
 
-    // Kept through an edit: the MAC address identifies the device even if the user changes its IP.
+    // Kept through an edit unless the IP changes, when WizDeviceList.EditTarget drops it (it may be another bulb).
     private readonly string? macAddress;
 
     /// <summary>The device as entered, once the dialog closes with OK.</summary>

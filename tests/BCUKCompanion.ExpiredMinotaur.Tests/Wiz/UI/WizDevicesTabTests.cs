@@ -237,6 +237,12 @@ public sealed class WizDevicesTabTests
             var rig = new Rig(fake.CreateClient());
             var known = new WizDevice(Guid.NewGuid(), "Lamp", IPAddress.Loopback.ToString(), WizDeviceType.Light, true, true, true);
             rig.Devices.Add(known);
+            IReadOnlyList<WizDevice>? asked = null;
+            rig.Tab.ConfirmMacBindings = candidates =>
+            {
+                asked = candidates;
+                return true;
+            };
             rig.Tab.ShowDialogWindow = window => WpfTest.ShowDialog(window, async dialog =>
             {
                 await WpfTest.WaitUntil(() => WpfTest.Texts(dialog).Any(t => t.StartsWith("No new devices found.")));
@@ -246,7 +252,31 @@ public sealed class WizDevicesTabTests
             rig.Click("Discover...");
 
             Assert.Equal(known with { MacAddress = "a8bb50112233" }, rig.Devices[^1]);
+            Assert.Equal(known with { MacAddress = "a8bb50112233" }, Assert.Single(asked!));
             Assert.Equal(3, rig.Devices.Count);
+        });
+    }
+
+    [SkippableFact]
+    public void Discover_MacOfAKnownDevice_IsNotStoredWhenTheUserDeclines()
+    {
+        WindowsOnly.Skip();
+        using var fake = new FakeWizDevice((_, _) => """{"result":{"moduleName":"ESP25_SHRGB_01","mac":"a8bb50112233"}}""");
+        WpfTest.Run(() =>
+        {
+            var rig = new Rig(fake.CreateClient());
+            var known = new WizDevice(Guid.NewGuid(), "Lamp", IPAddress.Loopback.ToString(), WizDeviceType.Light, true, true, true);
+            rig.Devices.Add(known);
+            rig.Tab.ConfirmMacBindings = _ => false;
+            rig.Tab.ShowDialogWindow = window => WpfTest.ShowDialog(window, async dialog =>
+            {
+                await WpfTest.WaitUntil(() => WpfTest.Texts(dialog).Any(t => t.StartsWith("No new devices found.")));
+                WpfTest.Click(dialog, "Close");
+            });
+
+            rig.Click("Discover...");
+
+            Assert.Equal(known, rig.Devices[^1]);
         });
     }
 

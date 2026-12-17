@@ -35,6 +35,17 @@ public sealed class WizDevicesTab : DockPanel
     /// <summary>Shows a dialog modally and returns its result; tests replace it to drive the dialog.</summary>
     internal Func<Window, bool?> ShowDialogWindow { get; set; } = window => window.ShowDialog();
 
+    /// <summary>
+    /// Asks whether devices that answered discovery at saved addresses are the same physical devices
+    /// (true to store their MAC addresses); tests replace it.
+    /// </summary>
+    internal Func<IReadOnlyList<WizDevice>, bool> ConfirmMacBindings { get; set; } = candidates =>
+        System.Windows.MessageBox.Show(
+            WizDeviceList.ConfirmMacBindingMessage(candidates),
+            "Confirm devices",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question) == MessageBoxResult.Yes;
+
     /// <summary>Builds the tab over <paramref name="devices"/>, which it edits in place.</summary>
     /// <param name="devices">The window's device list; the tab adds, replaces and removes entries in it.</param>
     /// <param name="wizClient">Used by LAN discovery.</param>
@@ -154,8 +165,32 @@ public sealed class WizDevicesTab : DockPanel
     }
 
     /// <summary>
-    /// Adds the devices picked in the LAN discovery dialog, and fills in the MAC address of known
-    /// devices that answered. A pick whose address a device took while the dialog was open (found
+    /// Fills in the MAC address of saved devices that answered discovery, if the user confirms they
+    /// are the same physical devices (devices saved before MAC addresses were recorded, or whose
+    /// address was edited, pick theirs up from a scan).
+    /// </summary>
+    /// <param name="replies">Every device that answered discovery.</param>
+    private void StoreConfirmedMacs(IEnumerable<WizDiscoveredDevice> replies)
+    {
+        var candidates = WizDeviceList.WithDiscoveredMacs(devices, replies).Select(u => u.Device).ToList();
+        if (candidates.Count == 0 || !ConfirmMacBindings(candidates))
+        {
+            return;
+        }
+
+        // The list may have changed while the confirmation was open, so each entry is looked up again.
+        foreach (var candidate in candidates)
+        {
+            if (WizDeviceList.WithConfirmedMac(devices, candidate) is var (index, device))
+            {
+                devices[index] = device;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Adds the devices picked in the LAN discovery dialog, and (after confirming) fills in the MAC
+    /// address of known devices that answered. A pick whose address a device took while the dialog was open (found
     /// at a new address) is skipped.
     /// </summary>
     private void OnDiscoverDevices()
@@ -163,11 +198,7 @@ public sealed class WizDevicesTab : DockPanel
         var dialog = new WizDiscoverDevicesDialog(wizClient, devices.Select(d => d.IpAddress).ToList()) { Owner = Window.GetWindow(this) };
         bool added = ShowDialogWindow(dialog) == true;
 
-        // Devices saved before MAC addresses were recorded pick theirs up from any scan.
-        foreach (var (index, device) in WizDeviceList.WithDiscoveredMacs(devices, dialog.Replies))
-        {
-            devices[index] = device;
-        }
+        StoreConfirmedMacs(dialog.Replies);
 
         if (!added)
         {

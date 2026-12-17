@@ -39,9 +39,12 @@ internal static class WizDeviceList
     /// <summary>Whether two device addresses point at the same host.</summary>
     /// <param name="a">One address as stored or typed.</param>
     /// <param name="b">The other address as stored or typed.</param>
-    /// <returns>True when both parse to equal addresses, or (if either doesn't parse) the texts match ignoring case.</returns>
+    /// <returns>
+    /// True when both are valid (see <see cref="WizAddress.IsValid"/>) and equal as addresses, or (if either
+    /// isn't valid) the texts match ignoring case, so a shorthand like "192.168.1" never matches a real address.
+    /// </returns>
     private static bool SameAddress(string a, string b) =>
-        IPAddress.TryParse(a, out var left) && IPAddress.TryParse(b, out var right)
+        WizAddress.IsValid(a) && WizAddress.IsValid(b) && IPAddress.TryParse(a, out var left) && IPAddress.TryParse(b, out var right)
             ? left.Equals(right)
             : string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
@@ -86,7 +89,10 @@ internal static class WizDeviceList
     /// <param name="devices">The window's current device list.</param>
     /// <param name="opened">The device as it was when the dialog opened.</param>
     /// <param name="edited">The dialog's result.</param>
-    /// <returns>The device's current index and the entry to store there; or null when it's no longer in the list.</returns>
+    /// <returns>
+    /// The device's current index and the entry to store there (its MAC address dropped when the user changed the address);
+    /// or null when it's no longer in the list.
+    /// </returns>
     public static (int Index, WizDevice Device)? EditTarget(IList<WizDevice> devices, WizDevice opened, WizDevice edited)
     {
         var index = IndexOf(devices, edited.Id);
@@ -95,8 +101,17 @@ internal static class WizDeviceList
             return null;
         }
 
-        var addressEdited = !SameAddress(edited.IpAddress, opened.IpAddress);
-        return (index, addressEdited ? edited : edited with { IpAddress = devices[index].IpAddress });
+        var current = devices[index];
+        if (SameAddress(edited.IpAddress, current.IpAddress))
+        {
+            // Already where the user wants it (perhaps by a move while the dialog was open): keep its verified MAC.
+            return (index, edited with { IpAddress = current.IpAddress, MacAddress = current.MacAddress });
+        }
+
+        // A new address may be a different bulb, so the old MAC must not follow it (the next scan refills it).
+        return SameAddress(edited.IpAddress, opened.IpAddress)
+            ? (index, edited with { IpAddress = current.IpAddress })
+            : (index, edited with { MacAddress = null });
     }
 
     /// <summary>The position of the device with <paramref name="id"/>.</summary>
@@ -131,7 +146,12 @@ internal static class WizDeviceList
 
     /// <summary>
     /// Fills in the MAC address of devices saved without one, from discovery replies at the same
-    /// IP address, so devices added before MAC addresses were recorded can be found again later.
+    /// IP address, so devices added before MAC addresses were recorded (or whose address was edited)
+    /// can be found again later. A reply only counts when its module is the same kind of device
+    /// (plug or light) as the saved entry (see <see cref="MatchesModule"/>). That is only a sanity
+    /// check: another bulb of the same kind could hold the address, so callers confirm the result
+    /// with the user (see <see cref="ConfirmMacBindingMessage"/>) before saving it. Devices with no
+    /// address are skipped.
     /// </summary>
     /// <param name="devices">The saved devices.</param>
     /// <param name="replies">Every device that answered discovery.</param>
@@ -139,21 +159,64 @@ internal static class WizDeviceList
     public static IReadOnlyList<(int Index, WizDevice Device)> WithDiscoveredMacs(
         IReadOnlyList<WizDevice> devices, IEnumerable<WizDiscoveredDevice> replies)
     {
-        var macByAddress = replies
+        var replyByAddress = replies
             .Where(r => r.MacAddress is not null)
             .GroupBy(r => r.IpAddress)
-            .ToDictionary(g => g.Key, g => g.First().MacAddress!); // Filtered to non-null MACs above.
+            .ToDictionary(g => g.Key, g => g.First());
         var updated = new List<(int, WizDevice)>();
         for (var i = 0; i < devices.Count; i++)
         {
-            if (devices[i].MacAddress is null && macByAddress.TryGetValue(devices[i].IpAddress, out var mac))
+            if (devices[i].MacAddress is null
+                && devices[i].IpAddress is { } ip
+                && replyByAddress.TryGetValue(ip, out var reply)
+                && MatchesModule(devices[i], reply.ModuleName))
             {
-                updated.Add((i, devices[i] with { MacAddress = mac }));
+                updated.Add((i, devices[i] with { MacAddress = reply.MacAddress }));
             }
         }
 
         return updated;
     }
+
+    /// <summary>
+    /// Where a confirmed MAC goes. The confirmation dialog is modal but the window's list can still change
+    /// meanwhile (a relocation adopted, say), so the entry is looked up again by id and only its MAC is set.
+    /// </summary>
+    /// <param name="devices">The window's current device list.</param>
+    /// <param name="candidate">The device as discovery proposed it: the saved entry's address, plus the MAC that answered.</param>
+    /// <returns>
+    /// The entry's current index and the entry with just the MAC added; or null when it's gone, already
+    /// has a MAC, or no longer has the address discovery answered at.
+    /// </returns>
+    public static (int Index, WizDevice Device)? WithConfirmedMac(IList<WizDevice> devices, WizDevice candidate)
+    {
+        var index = IndexOf(devices, candidate.Id);
+        if (index < 0)
+        {
+            return null;
+        }
+
+        var current = devices[index];
+        return current.MacAddress is null && string.Equals(current.IpAddress, candidate.IpAddress, StringComparison.OrdinalIgnoreCase)
+            ? (index, current with { MacAddress = candidate.MacAddress })
+            : null;
+    }
+
+    /// <summary>Whether a discovered module is the same kind of device (plug or light) as a saved entry.</summary>
+    /// <param name="device">The saved device.</param>
+    /// <param name="moduleName">The module name the device at its address reported.</param>
+    /// <returns>True when the inferred device type equals the saved entry's.</returns>
+    private static bool MatchesModule(WizDevice device, string moduleName) =>
+        WizModuleInference.InferDeviceType(moduleName) == device.DeviceType;
+
+    /// <summary>The question asked before discovered MAC addresses are stored on saved devices.</summary>
+    /// <param name="candidates">The devices that would gain a MAC address, at their saved addresses.</param>
+    /// <returns>A message naming each device with its address and the MAC that answered there, asking whether they are the same physical devices.</returns>
+    public static string ConfirmMacBindingMessage(IEnumerable<WizDevice> candidates) =>
+        "Discovery found devices answering at the saved addresses of these entries:\n\n"
+        + string.Join("\n", candidates.Select(d => $"  {d.Name} - {d.IpAddress} - MAC {d.MacAddress}"))
+        + "\n\nSaving the MAC lets actions follow that device if its IP address changes. "
+        + "Only choose Yes if each one is the same physical device as the saved entry.";
 
     /// <summary>Strips the separators and whitespace from a MAC address.</summary>
     /// <param name="mac">The MAC address as written, or null.</param>
