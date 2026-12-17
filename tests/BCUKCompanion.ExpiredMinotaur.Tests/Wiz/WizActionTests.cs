@@ -47,6 +47,18 @@ public sealed class WizActionTests
     }
 
     [Fact]
+    public async Task InvalidIpDevice_FailsValidationAndExecutionWithAClearMessage()
+    {
+        var bad = ColorLight with { Id = Guid.NewGuid(), IpAddress = "192.168.1" };
+        var context = new WizActionContext(new WizClient(), [bad]);
+        var action = new WizToggleAction { DeviceId = bad.Id };
+
+        Assert.Contains("invalid IP address '192.168.1'", Assert.Single(action.Validate(context)));
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => action.ExecuteAsync(context, CancellationToken.None));
+        Assert.Contains("invalid IP address", ex.Message);
+    }
+
+    [Fact]
     public void Validate_OnOffActionsOnAPlug_AreValid()
     {
         Assert.Empty(new WizTurnOnAction { DeviceId = Plug.Id }.Validate(Context));

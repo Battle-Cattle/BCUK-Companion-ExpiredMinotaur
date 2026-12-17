@@ -86,7 +86,10 @@ internal static class WizDeviceList
     /// <param name="devices">The window's current device list.</param>
     /// <param name="opened">The device as it was when the dialog opened.</param>
     /// <param name="edited">The dialog's result.</param>
-    /// <returns>The device's current index and the entry to store there; or null when it's no longer in the list.</returns>
+    /// <returns>
+    /// The device's current index and the entry to store there (its MAC address dropped when the user changed the address);
+    /// or null when it's no longer in the list.
+    /// </returns>
     public static (int Index, WizDevice Device)? EditTarget(IList<WizDevice> devices, WizDevice opened, WizDevice edited)
     {
         var index = IndexOf(devices, edited.Id);
@@ -96,7 +99,8 @@ internal static class WizDeviceList
         }
 
         var addressEdited = !SameAddress(edited.IpAddress, opened.IpAddress);
-        return (index, addressEdited ? edited : edited with { IpAddress = devices[index].IpAddress });
+        // A new address may be a different bulb, so the old MAC must not follow it (the next scan refills it).
+        return (index, addressEdited ? edited with { MacAddress = null } : edited with { IpAddress = devices[index].IpAddress });
     }
 
     /// <summary>The position of the device with <paramref name="id"/>.</summary>

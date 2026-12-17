@@ -183,6 +183,29 @@ public sealed class WizDeviceListTests
     }
 
     [Fact]
+    public void EditTarget_ChangingTheAddress_DropsTheStoredMac()
+    {
+        var opened = Device("192.168.1.20") with { MacAddress = "a8bb50112233" };
+        var devices = new List<WizDevice> { opened };
+        var edited = opened with { IpAddress = "192.168.1.50" };
+
+        var (_, stored) = WizDeviceList.EditTarget(devices, opened, edited)!.Value;
+
+        Assert.Null(stored.MacAddress);
+    }
+
+    [Fact]
+    public void EditTarget_KeepingTheAddress_KeepsTheStoredMac()
+    {
+        var opened = Device("192.168.1.20") with { MacAddress = "a8bb50112233" };
+        var devices = new List<WizDevice> { opened };
+
+        var (_, stored) = WizDeviceList.EditTarget(devices, opened, opened with { Name = "Renamed" })!.Value;
+
+        Assert.Equal("a8bb50112233", stored.MacAddress);
+    }
+
+    [Fact]
     public void EditTarget_ADeviceNoLongerInTheList_IsNull()
     {
         var opened = Device("192.168.1.20");
