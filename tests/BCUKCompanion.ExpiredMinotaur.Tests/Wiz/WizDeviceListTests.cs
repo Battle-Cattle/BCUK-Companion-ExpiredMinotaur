@@ -206,6 +206,47 @@ public sealed class WizDeviceListTests
     }
 
     [Fact]
+    public void EditTarget_EnteringTheAddressItWasMovedTo_KeepsTheVerifiedMac()
+    {
+        var opened = Device("192.168.1.20") with { MacAddress = "a8bb50112233" };
+        var devices = new List<WizDevice> { opened with { IpAddress = "192.168.1.45" } };
+        var edited = opened with { IpAddress = "192.168.1.45" };
+
+        var (_, stored) = WizDeviceList.EditTarget(devices, opened, edited)!.Value;
+
+        Assert.Equal("a8bb50112233", stored.MacAddress);
+        Assert.Equal("192.168.1.45", stored.IpAddress);
+    }
+
+    [Fact]
+    public void EditTarget_RepairingAnInvalidAddress_UsesTheNewAddressAndDropsTheMac()
+    {
+        var opened = Device("192.168.1") with { MacAddress = "a8bb50112233" };
+        var devices = new List<WizDevice> { opened };
+        var edited = opened with { IpAddress = "192.168.0.1" };
+
+        var (_, stored) = WizDeviceList.EditTarget(devices, opened, edited)!.Value;
+
+        Assert.Equal("192.168.0.1", stored.IpAddress);
+        Assert.Null(stored.MacAddress);
+    }
+
+    [Fact]
+    public void IsDuplicateIp_ShorthandStoredAddress_DoesNotMatchTheAddressItParsesTo()
+    {
+        Assert.False(WizDeviceList.IsDuplicateIp([Device("192.168.1")], "192.168.0.1"));
+    }
+
+    [Fact]
+    public void WithDiscoveredMacs_DeviceWithNoAddress_IsSkipped()
+    {
+        var noAddress = Device("192.168.1.20") with { IpAddress = null! };
+        var reply = new WizDiscoveredDevice("192.168.1.20", "ESP25_SHRGB_01", "a8bb50112233");
+
+        Assert.Empty(WizDeviceList.WithDiscoveredMacs([noAddress], [reply]));
+    }
+
+    [Fact]
     public void EditTarget_ADeviceNoLongerInTheList_IsNull()
     {
         var opened = Device("192.168.1.20");

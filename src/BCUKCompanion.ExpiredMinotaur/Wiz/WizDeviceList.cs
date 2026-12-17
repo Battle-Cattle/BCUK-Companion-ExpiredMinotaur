@@ -39,9 +39,12 @@ internal static class WizDeviceList
     /// <summary>Whether two device addresses point at the same host.</summary>
     /// <param name="a">One address as stored or typed.</param>
     /// <param name="b">The other address as stored or typed.</param>
-    /// <returns>True when both parse to equal addresses, or (if either doesn't parse) the texts match ignoring case.</returns>
+    /// <returns>
+    /// True when both are valid (see <see cref="WizAddress.IsValid"/>) and equal as addresses, or (if either
+    /// isn't valid) the texts match ignoring case, so a shorthand like "192.168.1" never matches a real address.
+    /// </returns>
     private static bool SameAddress(string a, string b) =>
-        IPAddress.TryParse(a, out var left) && IPAddress.TryParse(b, out var right)
+        WizAddress.IsValid(a) && WizAddress.IsValid(b) && IPAddress.TryParse(a, out var left) && IPAddress.TryParse(b, out var right)
             ? left.Equals(right)
             : string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
@@ -98,9 +101,17 @@ internal static class WizDeviceList
             return null;
         }
 
-        var addressEdited = !SameAddress(edited.IpAddress, opened.IpAddress);
+        var current = devices[index];
+        if (SameAddress(edited.IpAddress, current.IpAddress))
+        {
+            // Already where the user wants it (perhaps by a move while the dialog was open): keep its verified MAC.
+            return (index, edited with { IpAddress = current.IpAddress, MacAddress = current.MacAddress });
+        }
+
         // A new address may be a different bulb, so the old MAC must not follow it (the next scan refills it).
-        return (index, addressEdited ? edited with { MacAddress = null } : edited with { IpAddress = devices[index].IpAddress });
+        return SameAddress(edited.IpAddress, opened.IpAddress)
+            ? (index, edited with { IpAddress = current.IpAddress })
+            : (index, edited with { MacAddress = null });
     }
 
     /// <summary>The position of the device with <paramref name="id"/>.</summary>
@@ -135,7 +146,7 @@ internal static class WizDeviceList
 
     /// <summary>
     /// Fills in the MAC address of devices saved without one, from discovery replies at the same
-    /// IP address, so devices added before MAC addresses were recorded can be found again later.
+    /// IP address (devices with no address are skipped), so devices added before MAC addresses were recorded can be found again later.
     /// </summary>
     /// <param name="devices">The saved devices.</param>
     /// <param name="replies">Every device that answered discovery.</param>
@@ -150,7 +161,7 @@ internal static class WizDeviceList
         var updated = new List<(int, WizDevice)>();
         for (var i = 0; i < devices.Count; i++)
         {
-            if (devices[i].MacAddress is null && macByAddress.TryGetValue(devices[i].IpAddress, out var mac))
+            if (devices[i].MacAddress is null && devices[i].IpAddress is { } ip && macByAddress.TryGetValue(ip, out var mac))
             {
                 updated.Add((i, devices[i] with { MacAddress = mac }));
             }
