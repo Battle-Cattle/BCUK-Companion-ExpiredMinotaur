@@ -113,15 +113,32 @@ public sealed class WizDeviceListTests
         Assert.Equal(devices[0] with { MacAddress = "a8bb50000020" }, device);
     }
 
-    [Theory]
-    [InlineData("ESP10_SOCKET_06")]
-    [InlineData("ESP01_SHTW_01")]
-    public void WithDiscoveredMacs_AReplyFromADifferentKindOfDevice_IsNotStored(string otherModule)
+    [Fact]
+    public void WithDiscoveredMacs_APlugAnsweringForALight_IsNotStored()
     {
-        var colorLight = Device("192.168.1.20");
-        var reply = new WizDiscoveredDevice("192.168.1.20", otherModule, "a8bb50000099");
+        var reply = new WizDiscoveredDevice("192.168.1.20", "ESP10_SOCKET_06", "a8bb50000099");
 
-        Assert.Empty(WizDeviceList.WithDiscoveredMacs([colorLight], [reply]));
+        Assert.Empty(WizDeviceList.WithDiscoveredMacs([Device("192.168.1.20")], [reply]));
+    }
+
+    [Fact]
+    public void WithDiscoveredMacs_ALightWithCustomisedCapabilities_StillGetsItsMac()
+    {
+        var dimmingOff = Device("192.168.1.20") with { SupportsDimming = false };
+        var reply = new WizDiscoveredDevice("192.168.1.20", "ESP25_SHRGB_01", "a8bb50000099");
+
+        var (_, updated) = Assert.Single(WizDeviceList.WithDiscoveredMacs([dimmingOff], [reply]));
+
+        Assert.Equal("a8bb50000099", updated.MacAddress);
+    }
+
+    [Fact]
+    public void ConfirmMacBindingMessage_NamesEachDeviceItsAddressAndMac()
+    {
+        var message = WizDeviceList.ConfirmMacBindingMessage([Device("192.168.1.20") with { MacAddress = "a8bb50000099" }]);
+
+        Assert.Contains("Lamp - 192.168.1.20 - MAC a8bb50000099", message);
+        Assert.Contains("same physical device", message);
     }
 
     [Fact]

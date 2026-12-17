@@ -56,7 +56,7 @@ public sealed class WizDeviceRelocator
         }
 
         var moved = device with { IpAddress = address };
-        Save(moved);
+        Save(device, moved);
         Relocated?.Invoke(this, new WizDeviceRelocated(device.Id, device.IpAddress, address));
         return moved;
     }
@@ -78,15 +78,20 @@ public sealed class WizDeviceRelocator
         return null;
     }
 
-    /// <summary>Saves <paramref name="moved"/>'s new address, best-effort: the action uses it either way.</summary>
+    /// <summary>
+    /// Saves <paramref name="moved"/>'s new address, best-effort: the action uses it either way. Only
+    /// writes if the saved record still has the address and MAC that were searched for, so an edit
+    /// saved while the search ran is never overwritten.
+    /// </summary>
+    /// <param name="searched">The device as it was when the search started.</param>
     /// <param name="moved">The device at its new address.</param>
-    private void Save(WizDevice moved)
+    private void Save(WizDevice searched, WizDevice moved)
     {
         try
         {
             var config = store.Load();
             var index = config.Devices.FindIndex(d => d.Id == moved.Id);
-            if (index >= 0)
+            if (index >= 0 && StillBoundTo(config.Devices[index], searched))
             {
                 config.Devices[index] = config.Devices[index] with { IpAddress = moved.IpAddress };
                 store.Save(config);
@@ -97,4 +102,12 @@ public sealed class WizDeviceRelocator
             Debug.WriteLine($"Couldn't save Wiz device '{moved.Name}' at its new address {moved.IpAddress}: {ex.Message}");
         }
     }
+
+    /// <summary>Whether a saved record still has the address and MAC a search was made for.</summary>
+    /// <param name="saved">The record as saved now.</param>
+    /// <param name="searched">The device as it was when the search started.</param>
+    /// <returns>True when the address and MAC are both unchanged.</returns>
+    private static bool StillBoundTo(WizDevice saved, WizDevice searched) =>
+        string.Equals(saved.IpAddress, searched.IpAddress, StringComparison.OrdinalIgnoreCase)
+        && WizDeviceList.SameMac(saved.MacAddress, searched.MacAddress);
 }

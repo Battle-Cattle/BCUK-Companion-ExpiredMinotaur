@@ -147,10 +147,11 @@ internal static class WizDeviceList
     /// <summary>
     /// Fills in the MAC address of devices saved without one, from discovery replies at the same
     /// IP address, so devices added before MAC addresses were recorded (or whose address was edited)
-    /// can be found again later. A reply only counts when its module is the same kind of device as
-    /// the saved entry (see <see cref="MatchesModule"/>): if another bulb now holds the address, its
-    /// MAC must not be stored on the entry, or automatic relocation could follow that bulb later.
-    /// Devices with no address are skipped.
+    /// can be found again later. A reply only counts when its module is the same kind of device
+    /// (plug or light) as the saved entry (see <see cref="MatchesModule"/>). That is only a sanity
+    /// check: another bulb of the same kind could hold the address, so callers confirm the result
+    /// with the user (see <see cref="ConfirmMacBindingMessage"/>) before saving it. Devices with no
+    /// address are skipped.
     /// </summary>
     /// <param name="devices">The saved devices.</param>
     /// <param name="replies">Every device that answered discovery.</param>
@@ -177,14 +178,21 @@ internal static class WizDeviceList
         return updated;
     }
 
-    /// <summary>Whether a discovered module looks like the same kind of device as a saved entry.</summary>
+    /// <summary>Whether a discovered module is the same kind of device (plug or light) as a saved entry.</summary>
     /// <param name="device">The saved device.</param>
     /// <param name="moduleName">The module name the device at its address reported.</param>
-    /// <returns>True when the inferred type and colour, colour-temperature and dimming support all equal the saved entry's.</returns>
+    /// <returns>True when the inferred device type equals the saved entry's.</returns>
     private static bool MatchesModule(WizDevice device, string moduleName) =>
-        WizModuleInference.InferDeviceType(moduleName) == device.DeviceType
-        && WizModuleInference.InferCapabilities(moduleName)
-            == (device.SupportsColor, device.SupportsColorTemperature, device.SupportsDimming);
+        WizModuleInference.InferDeviceType(moduleName) == device.DeviceType;
+
+    /// <summary>The question asked before discovered MAC addresses are stored on saved devices.</summary>
+    /// <param name="candidates">The devices that would gain a MAC address, at their saved addresses.</param>
+    /// <returns>A message naming each device with its address and the MAC that answered there, asking whether they are the same physical devices.</returns>
+    public static string ConfirmMacBindingMessage(IEnumerable<WizDevice> candidates) =>
+        "Discovery found devices answering at the saved addresses of these entries:\n\n"
+        + string.Join("\n", candidates.Select(d => $"  {d.Name} - {d.IpAddress} - MAC {d.MacAddress}"))
+        + "\n\nSaving the MAC lets actions follow that device if its IP address changes. "
+        + "Only choose Yes if each one is the same physical device as the saved entry.";
 
     /// <summary>Strips the separators and whitespace from a MAC address.</summary>
     /// <param name="mac">The MAC address as written, or null.</param>

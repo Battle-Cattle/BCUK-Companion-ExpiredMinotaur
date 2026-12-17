@@ -57,6 +57,30 @@ public sealed class WizDeviceRelocatorTests : IDisposable
     }
 
     [Fact]
+    public async Task ARecordEditedWhileSearching_IsNotOverwritten()
+    {
+        var device = SavedDevice("192.168.1.20");
+        answering.Add(new WizDiscoveredDevice("192.168.1.45", "ESP25_SHRGB_01", Mac));
+        var edited = device with { IpAddress = "192.168.1.60", MacAddress = null };
+        // The user saves an edit to the record while the search is running.
+        async IAsyncEnumerable<WizDiscoveredDevice> DiscoverAfterEdit(TimeSpan window, [EnumeratorCancellation] CancellationToken ct)
+        {
+            store.Save(new ActionsConfig { Devices = [edited] });
+            await foreach (var found in Discover(window, ct))
+            {
+                yield return found;
+            }
+        }
+
+        var relocator = new WizDeviceRelocator(DiscoverAfterEdit, store);
+
+        var moved = await relocator.RelocateAsync(device, CancellationToken.None);
+
+        Assert.Equal("192.168.1.45", moved?.IpAddress);
+        Assert.Equal(edited, Assert.Single(store.Load().Devices));
+    }
+
+    [Fact]
     public async Task AMove_IsReportedWithTheOldAndNewAddress()
     {
         var device = SavedDevice("192.168.1.20");
