@@ -146,7 +146,11 @@ internal static class WizDeviceList
 
     /// <summary>
     /// Fills in the MAC address of devices saved without one, from discovery replies at the same
-    /// IP address (devices with no address are skipped), so devices added before MAC addresses were recorded can be found again later.
+    /// IP address, so devices added before MAC addresses were recorded (or whose address was edited)
+    /// can be found again later. A reply only counts when its module is the same kind of device as
+    /// the saved entry (see <see cref="MatchesModule"/>): if another bulb now holds the address, its
+    /// MAC must not be stored on the entry, or automatic relocation could follow that bulb later.
+    /// Devices with no address are skipped.
     /// </summary>
     /// <param name="devices">The saved devices.</param>
     /// <param name="replies">Every device that answered discovery.</param>
@@ -154,21 +158,33 @@ internal static class WizDeviceList
     public static IReadOnlyList<(int Index, WizDevice Device)> WithDiscoveredMacs(
         IReadOnlyList<WizDevice> devices, IEnumerable<WizDiscoveredDevice> replies)
     {
-        var macByAddress = replies
+        var replyByAddress = replies
             .Where(r => r.MacAddress is not null)
             .GroupBy(r => r.IpAddress)
-            .ToDictionary(g => g.Key, g => g.First().MacAddress!); // Filtered to non-null MACs above.
+            .ToDictionary(g => g.Key, g => g.First());
         var updated = new List<(int, WizDevice)>();
         for (var i = 0; i < devices.Count; i++)
         {
-            if (devices[i].MacAddress is null && devices[i].IpAddress is { } ip && macByAddress.TryGetValue(ip, out var mac))
+            if (devices[i].MacAddress is null
+                && devices[i].IpAddress is { } ip
+                && replyByAddress.TryGetValue(ip, out var reply)
+                && MatchesModule(devices[i], reply.ModuleName))
             {
-                updated.Add((i, devices[i] with { MacAddress = mac }));
+                updated.Add((i, devices[i] with { MacAddress = reply.MacAddress }));
             }
         }
 
         return updated;
     }
+
+    /// <summary>Whether a discovered module looks like the same kind of device as a saved entry.</summary>
+    /// <param name="device">The saved device.</param>
+    /// <param name="moduleName">The module name the device at its address reported.</param>
+    /// <returns>True when the inferred type and colour, colour-temperature and dimming support all equal the saved entry's.</returns>
+    private static bool MatchesModule(WizDevice device, string moduleName) =>
+        WizModuleInference.InferDeviceType(moduleName) == device.DeviceType
+        && WizModuleInference.InferCapabilities(moduleName)
+            == (device.SupportsColor, device.SupportsColorTemperature, device.SupportsDimming);
 
     /// <summary>Strips the separators and whitespace from a MAC address.</summary>
     /// <param name="mac">The MAC address as written, or null.</param>

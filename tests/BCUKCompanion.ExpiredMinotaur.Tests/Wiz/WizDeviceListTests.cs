@@ -113,6 +113,17 @@ public sealed class WizDeviceListTests
         Assert.Equal(devices[0] with { MacAddress = "a8bb50000020" }, device);
     }
 
+    [Theory]
+    [InlineData("ESP10_SOCKET_06")]
+    [InlineData("ESP01_SHTW_01")]
+    public void WithDiscoveredMacs_AReplyFromADifferentKindOfDevice_IsNotStored(string otherModule)
+    {
+        var colorLight = Device("192.168.1.20");
+        var reply = new WizDiscoveredDevice("192.168.1.20", otherModule, "a8bb50000099");
+
+        Assert.Empty(WizDeviceList.WithDiscoveredMacs([colorLight], [reply]));
+    }
+
     [Fact]
     public void WithRelocation_MovesTheDevice_KeepingOtherUnsavedEdits()
     {
