@@ -178,6 +178,30 @@ internal static class WizDeviceList
         return updated;
     }
 
+    /// <summary>
+    /// Where a confirmed MAC goes. The confirmation dialog is modal but the window's list can still change
+    /// meanwhile (a relocation adopted, say), so the entry is looked up again by id and only its MAC is set.
+    /// </summary>
+    /// <param name="devices">The window's current device list.</param>
+    /// <param name="candidate">The device as discovery proposed it: the saved entry's address, plus the MAC that answered.</param>
+    /// <returns>
+    /// The entry's current index and the entry with just the MAC added; or null when it's gone, already
+    /// has a MAC, or no longer has the address discovery answered at.
+    /// </returns>
+    public static (int Index, WizDevice Device)? WithConfirmedMac(IList<WizDevice> devices, WizDevice candidate)
+    {
+        var index = IndexOf(devices, candidate.Id);
+        if (index < 0)
+        {
+            return null;
+        }
+
+        var current = devices[index];
+        return current.MacAddress is null && string.Equals(current.IpAddress, candidate.IpAddress, StringComparison.OrdinalIgnoreCase)
+            ? (index, current with { MacAddress = candidate.MacAddress })
+            : null;
+    }
+
     /// <summary>Whether a discovered module is the same kind of device (plug or light) as a saved entry.</summary>
     /// <param name="device">The saved device.</param>
     /// <param name="moduleName">The module name the device at its address reported.</param>

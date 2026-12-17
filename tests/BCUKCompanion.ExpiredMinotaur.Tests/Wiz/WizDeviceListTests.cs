@@ -133,6 +133,38 @@ public sealed class WizDeviceListTests
     }
 
     [Fact]
+    public void WithConfirmedMac_SetsOnlyTheMacOfTheCurrentEntry()
+    {
+        var saved = Device("192.168.1.20");
+        var renamed = saved with { Name = "Renamed meanwhile" };
+        var candidate = saved with { MacAddress = "a8bb50000099" };
+
+        var (index, device) = WizDeviceList.WithConfirmedMac([Device("192.168.1.30"), renamed], candidate)!.Value;
+
+        Assert.Equal(1, index);
+        Assert.Equal(renamed with { MacAddress = "a8bb50000099" }, device);
+    }
+
+    [Fact]
+    public void WithConfirmedMac_AnEntryMovedWhileConfirming_IsNotOverwritten()
+    {
+        var saved = Device("192.168.1.20");
+        var moved = saved with { IpAddress = "192.168.1.45" };
+
+        Assert.Null(WizDeviceList.WithConfirmedMac([moved], saved with { MacAddress = "a8bb50000099" }));
+    }
+
+    [Fact]
+    public void WithConfirmedMac_AnEntryRemovedOrAlreadyBound_IsNull()
+    {
+        var saved = Device("192.168.1.20");
+        var candidate = saved with { MacAddress = "a8bb50000099" };
+
+        Assert.Null(WizDeviceList.WithConfirmedMac([Device("192.168.1.30")], candidate));
+        Assert.Null(WizDeviceList.WithConfirmedMac([saved with { MacAddress = "other" }], candidate));
+    }
+
+    [Fact]
     public void ConfirmMacBindingMessage_NamesEachDeviceItsAddressAndMac()
     {
         var message = WizDeviceList.ConfirmMacBindingMessage([Device("192.168.1.20") with { MacAddress = "a8bb50000099" }]);

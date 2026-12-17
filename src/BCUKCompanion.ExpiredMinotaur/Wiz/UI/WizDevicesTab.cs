@@ -172,15 +172,19 @@ public sealed class WizDevicesTab : DockPanel
     /// <param name="replies">Every device that answered discovery.</param>
     private void StoreConfirmedMacs(IEnumerable<WizDiscoveredDevice> replies)
     {
-        var updates = WizDeviceList.WithDiscoveredMacs(devices, replies);
-        if (updates.Count == 0 || !ConfirmMacBindings([.. updates.Select(u => u.Device)]))
+        var candidates = WizDeviceList.WithDiscoveredMacs(devices, replies).Select(u => u.Device).ToList();
+        if (candidates.Count == 0 || !ConfirmMacBindings(candidates))
         {
             return;
         }
 
-        foreach (var (index, device) in updates)
+        // The list may have changed while the confirmation was open, so each entry is looked up again.
+        foreach (var candidate in candidates)
         {
-            devices[index] = device;
+            if (WizDeviceList.WithConfirmedMac(devices, candidate) is var (index, device))
+            {
+                devices[index] = device;
+            }
         }
     }
 
