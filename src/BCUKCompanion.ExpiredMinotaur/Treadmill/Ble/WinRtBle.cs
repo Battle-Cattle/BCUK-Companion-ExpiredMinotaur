@@ -16,9 +16,9 @@ namespace BCUKCompanion.ExpiredMinotaur.Treadmill.Ble;
 internal sealed class WinRtBleConnector : IBleConnector
 {
     /// <inheritdoc/>
-    public async Task<(IBleLink? Link, string? Failure)> ConnectAsync(ulong bluetoothAddress)
+    public async Task<(IBleLink? Link, string? Failure)> ConnectAsync(ulong bluetoothAddress, CancellationToken cancellationToken = default)
     {
-        var device = await BluetoothLEDevice.FromBluetoothAddressAsync(bluetoothAddress);
+        var device = await BluetoothLEDevice.FromBluetoothAddressAsync(bluetoothAddress).AsTask(cancellationToken);
         if (device == null)
         {
             return (null, "FromBluetoothAddressAsync returned null.");
@@ -27,7 +27,7 @@ internal sealed class WinRtBleConnector : IBleConnector
         GattDeviceServicesResult servicesResult;
         try
         {
-            servicesResult = await device.GetGattServicesForUuidAsync(FtmsConstants.FitnessMachineService);
+            servicesResult = await device.GetGattServicesForUuidAsync(FtmsConstants.FitnessMachineService).AsTask(cancellationToken);
         }
         catch
         {
@@ -180,7 +180,7 @@ internal sealed class WinRtAdvertisementWatcher : IAdvertisementWatcher
     public WinRtAdvertisementWatcher()
     {
         watcher.Received += (_, args) =>
-            Received?.Invoke(this, new BleAdvertisement(args.BluetoothAddress, args.Advertisement.ServiceUuids.ToList()));
+            Received?.Invoke(this, new BleAdvertisement(args.BluetoothAddress, args.Advertisement.ServiceUuids.ToList(), args.Advertisement.LocalName));
     }
 
     /// <inheritdoc/>

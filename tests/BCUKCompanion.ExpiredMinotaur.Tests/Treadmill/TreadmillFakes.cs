@@ -8,6 +8,8 @@ internal sealed class FakeTreadmillDevice : ITreadmillDevice
 {
     private readonly Queue<Func<ControlPointWriteResult>> answers = new();
 
+    public List<ulong> ConnectedAddresses { get; } = [];
+
     public bool ConnectSucceeds { get; set; } = true;
 
     public Exception? ConnectThrows { get; set; }
@@ -19,6 +21,14 @@ internal sealed class FakeTreadmillDevice : ITreadmillDevice
 
     /// <summary>A belt speed to report while connecting, i.e. as soon as notifications are subscribed.</summary>
     public double? SpeedWhileConnecting { get; set; }
+
+    // Set to leave the range read, or every Control Point write, unanswered.
+    public bool RangeReadHangs { get; set; }
+
+    public bool WritesHang { get; set; }
+
+    // Set to hold the next writes until the test completes it.
+    public TaskCompletionSource<ControlPointWriteResult>? HeldWrite { get; set; }
 
     public byte RequestControlResult { get; set; } = FtmsConstants.ResultSuccess;
 
@@ -48,8 +58,9 @@ internal sealed class FakeTreadmillDevice : ITreadmillDevice
 
     public void LoseConnection() => ConnectionLost?.Invoke(this, EventArgs.Empty);
 
-    public Task<bool> ConnectAsync(ulong bluetoothAddress)
+    public Task<bool> ConnectAsync(ulong bluetoothAddress, CancellationToken cancellationToken = default)
     {
+        ConnectedAddresses.Add(bluetoothAddress);
         if (ConnectThrows is not null)
         {
             return Task.FromException<bool>(ConnectThrows);
@@ -71,12 +82,24 @@ internal sealed class FakeTreadmillDevice : ITreadmillDevice
             ReportSpeed(speed);
         }
 
-        return Task.FromResult(SpeedRange);
+        return RangeReadHangs
+            ? new TaskCompletionSource<(double MinKmh, double MaxKmh, double IncrementKmh)?>().Task
+            : Task.FromResult(SpeedRange);
     }
 
     public Task<ControlPointWriteResult> WriteControlPointAndAwaitAsync(byte[] data)
     {
         Writes.Add(data);
+        if (HeldWrite is { } held)
+        {
+            return held.Task;
+        }
+
+        if (WritesHang)
+        {
+            return new TaskCompletionSource<ControlPointWriteResult>().Task;
+        }
+
         if (answers.Count > 0)
         {
             return Task.FromResult(answers.Dequeue()());
@@ -131,6 +154,11 @@ internal sealed class FakeAdvertisementWatcher : IAdvertisementWatcher
 
     public Exception? StopThrows { get; set; }
 
+    // An advertisement delivered while the watcher is stopping, as the radio can.
+    public BleAdvertisement? SentOnStop { get; set; }
+
+    public Action? OnStop { get; set; }
+
     public bool HasListeners => Received is not null;
 
     public event EventHandler<BleAdvertisement>? Received;
@@ -149,6 +177,12 @@ internal sealed class FakeAdvertisementWatcher : IAdvertisementWatcher
     public void Stop()
     {
         Stopped = true;
+        OnStop?.Invoke();
+        if (SentOnStop is not null)
+        {
+            Send(SentOnStop);
+        }
+
         if (StopThrows is not null)
         {
             throw StopThrows;

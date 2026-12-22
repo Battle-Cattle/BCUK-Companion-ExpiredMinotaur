@@ -30,7 +30,8 @@ internal static class Program
     {
         var store = new ActionsConfigStore(DataFolderName, CreateRegistry());
         var wizClient = new WizClient();
-        using var treadmillClient = new TreadmillClient();
+        using var treadmillClient = new TreadmillClient(
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), DataFolderName, "treadmill-device"));
         using var treadmillAutoReconnect = TreadmillAutoReconnect.Create(
             treadmillClient,
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), DataFolderName, "treadmill-autoconnect"),

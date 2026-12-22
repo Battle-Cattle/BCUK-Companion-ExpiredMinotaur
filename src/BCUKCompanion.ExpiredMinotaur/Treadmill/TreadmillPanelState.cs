@@ -13,10 +13,18 @@ internal static class TreadmillPanelState
     /// <summary>Which of the Connect and Disconnect buttons should be enabled.</summary>
     /// <param name="operationInProgress">Whether a connect or disconnect is still running.</param>
     /// <param name="isConnected">Whether the treadmill is connected.</param>
+    /// <param name="isConnecting">Whether a connect, asked for or not, is under way.</param>
     /// <returns>
-    /// Neither while an operation is running (so a second click can't queue behind it);
-    /// otherwise Connect when disconnected and Disconnect when connected.
+    /// Only Disconnect while connecting, to cancel it; neither while another operation is running (so a
+    /// second click can't queue behind it); otherwise Connect when disconnected and Disconnect when connected.
     /// </returns>
-    public static (bool Connect, bool Disconnect) ConnectionButtons(bool operationInProgress, bool isConnected) =>
-        operationInProgress ? (false, false) : (!isConnected, isConnected);
+    public static (bool Connect, bool Disconnect) ConnectionButtons(bool operationInProgress, bool isConnected, bool isConnecting = false)
+    {
+        if (isConnecting)
+        {
+            return (false, true);
+        }
+
+        return operationInProgress ? (false, false) : (!isConnected, isConnected);
+    }
 }

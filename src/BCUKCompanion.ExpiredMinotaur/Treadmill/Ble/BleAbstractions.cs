@@ -21,8 +21,9 @@ public interface ITreadmillDevice : IControlPointWriter, IDisposable
 
     /// <summary>Connects to the treadmill at <paramref name="bluetoothAddress"/> and subscribes to its data.</summary>
     /// <param name="bluetoothAddress">The address a scan found.</param>
+    /// <param name="cancellationToken">Gives up on the connection.</param>
     /// <returns>A task completing with whether the device and its Fitness Machine service were found.</returns>
-    Task<bool> ConnectAsync(ulong bluetoothAddress);
+    Task<bool> ConnectAsync(ulong bluetoothAddress, CancellationToken cancellationToken = default);
 
     /// <summary>Reads the treadmill's Supported Speed Range.</summary>
     /// <returns>A task completing with the minimum, maximum and increment in km/h, or null if the range couldn't be read.</returns>
@@ -77,14 +78,16 @@ public interface IBleConnector
 {
     /// <summary>Connects to the device and finds its Fitness Machine service.</summary>
     /// <param name="bluetoothAddress">The device's 48-bit Bluetooth address.</param>
+    /// <param name="cancellationToken">Abandons the attempt, releasing whatever was opened so far.</param>
     /// <returns>A task completing with the link, or with null and the reason it failed.</returns>
-    Task<(IBleLink? Link, string? Failure)> ConnectAsync(ulong bluetoothAddress);
+    Task<(IBleLink? Link, string? Failure)> ConnectAsync(ulong bluetoothAddress, CancellationToken cancellationToken = default);
 }
 
 /// <summary>One BLE advertisement: who sent it and which services it lists.</summary>
 /// <param name="BluetoothAddress">The advertiser's 48-bit Bluetooth address.</param>
 /// <param name="ServiceUuids">The service UUIDs the advertisement lists.</param>
-public sealed record BleAdvertisement(ulong BluetoothAddress, IReadOnlyCollection<Guid> ServiceUuids);
+/// <param name="LocalName">The name the advertisement carries, or null or empty when it has none.</param>
+public sealed record BleAdvertisement(ulong BluetoothAddress, IReadOnlyCollection<Guid> ServiceUuids, string? LocalName = null);
 
 /// <summary>Watches for BLE advertisements between <see cref="Start"/> and <see cref="Stop"/>.</summary>
 public interface IAdvertisementWatcher
