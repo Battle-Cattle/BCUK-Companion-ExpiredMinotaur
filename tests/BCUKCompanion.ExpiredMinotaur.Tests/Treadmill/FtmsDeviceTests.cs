@@ -68,7 +68,11 @@ public sealed class FtmsDeviceTests
 
         public Exception? LookupThrows { get; set; }
 
-        public Task<IGattCharacteristicPort?> GetCharacteristicAsync(Guid characteristicUuid) => LookupThrows is { } failure
+        public bool LookupStalls { get; set; }
+
+        public Task<IGattCharacteristicPort?> GetCharacteristicAsync(Guid characteristicUuid) =>
+            LookupStalls ? new TaskCompletionSource<IGattCharacteristicPort?>().Task
+            : LookupThrows is { } failure
             ? Task.FromException<IGattCharacteristicPort?>(failure)
             : Task.FromResult<IGattCharacteristicPort?>(Characteristics.GetValueOrDefault(characteristicUuid));
 
@@ -85,9 +89,16 @@ public sealed class FtmsDeviceTests
 
         public List<ulong> Addresses { get; } = [];
 
+        public TaskCompletionSource<(IBleLink?, string?)>? Stall { get; set; }
+
         public Task<(IBleLink? Link, string? Failure)> ConnectAsync(ulong bluetoothAddress)
         {
             Addresses.Add(bluetoothAddress);
+            if (Stall is not null)
+            {
+                return Stall.Task;
+            }
+
             if (Throws is not null)
             {
                 throw Throws;
@@ -118,6 +129,47 @@ public sealed class FtmsDeviceTests
         Assert.True(ControlPoint.SubscribedForIndications);
         Assert.False(connector.Link[FtmsConstants.TreadmillData].SubscribedForIndications);
         Assert.False(connector.Link[FtmsConstants.FitnessMachineStatus].SubscribedForIndications);
+    }
+
+    [Fact]
+    public async Task ConnectAsync_GivesUpOnAStalledConnect_AndReleasesALateLink()
+    {
+        connector.Stall = new();
+        var quick = new FtmsDevice(connector, TimeSpan.FromMilliseconds(200), TimeSpan.FromMilliseconds(50));
+
+        Assert.False(await quick.ConnectAsync(42));
+        Assert.StartsWith("Connect failed:", Assert.Single(quick.LastConnectWarnings));
+
+        connector.Stall.SetResult((connector.Link, null));
+        for (var i = 0; i < 500 && !connector.Link.Disposed; i++)
+        {
+            await Task.Delay(10);
+        }
+
+        Assert.True(connector.Link.Disposed);
+    }
+
+    [Fact]
+    public async Task ConnectAsync_GivesUpOnAStalledLookup()
+    {
+        connector.Link.LookupStalls = true;
+        var quick = new FtmsDevice(connector, TimeSpan.FromMilliseconds(200), TimeSpan.FromMilliseconds(50));
+
+        Assert.False(await quick.ConnectAsync(42));
+
+        Assert.True(connector.Link.Disposed);
+    }
+
+    [Fact]
+    public async Task ConnectAsync_CanBeCancelledWhileStalled()
+    {
+        connector.Stall = new();
+        using var cts = new CancellationTokenSource();
+
+        var connect = device.ConnectAsync(42, cts.Token);
+        cts.Cancel();
+
+        Assert.False(await connect);
     }
 
     [Fact]

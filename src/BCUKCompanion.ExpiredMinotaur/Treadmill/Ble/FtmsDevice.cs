@@ -58,21 +58,31 @@ public class FtmsDevice : ITreadmillDevice
     private readonly TimeSpan indicationTimeout;
     private IBleLink? link;
 
+    /// <summary>
+    /// The longest any one Bluetooth call may take. Windows puts no limit on them, and the client holds its
+    /// lock while they run, so a stalled one would block every later command and the Disconnect button.
+    /// </summary>
+    private static readonly TimeSpan DefaultStepTimeout = TimeSpan.FromSeconds(10);
+
+    private readonly TimeSpan stepTimeout;
+
     // The characteristics subscribed to, so ReleaseCurrentDevice can detach them all.
     private readonly List<IGattCharacteristicPort> subscriptions = [];
     private bool disposed;
 
     /// <summary>Creates a disconnected device that connects over Windows' BLE APIs.</summary>
     public FtmsDevice()
-        : this(new WinRtBleConnector(), DefaultIndicationTimeout)
+        : this(new WinRtBleConnector(), DefaultIndicationTimeout, DefaultStepTimeout)
     {
     }
 
     /// <summary>Creates a disconnected device over another connector, so tests can stand in for the radio.</summary>
     /// <param name="connector">Opens the BLE link on <see cref="ConnectAsync"/>.</param>
     /// <param name="indicationTimeout">How long a Control Point write waits for its indication.</param>
-    internal FtmsDevice(IBleConnector connector, TimeSpan indicationTimeout)
+    /// <param name="stepTimeout">How long any one Bluetooth call may take; <see cref="DefaultStepTimeout"/> when null.</param>
+    internal FtmsDevice(IBleConnector connector, TimeSpan indicationTimeout, TimeSpan? stepTimeout = null)
     {
+        this.stepTimeout = stepTimeout ?? DefaultStepTimeout;
         this.connector = connector;
         this.indicationTimeout = indicationTimeout;
     }
@@ -113,9 +123,10 @@ public class FtmsDevice : ITreadmillDevice
     /// Connects to the treadmill at <paramref name="bluetoothAddress"/>, finds its FTMS characteristics
     /// and subscribes to them. Problems along the way are added to <see cref="LastConnectWarnings"/>.
     /// </summary>
-    /// <param name="bluetoothAddress">The address from <see cref="FitnessMachineScanner.FindFitnessMachineAddressAsync"/>.</param>
+    /// <param name="bluetoothAddress">The address from <see cref="FitnessMachineScanner.ScanAsync"/>.</param>
+    /// <param name="cancellationToken">Gives up on the connection.</param>
     /// <returns>Whether the device and its Fitness Machine service were found.</returns>
-    public async Task<bool> ConnectAsync(ulong bluetoothAddress)
+    public async Task<bool> ConnectAsync(ulong bluetoothAddress, CancellationToken cancellationToken = default)
     {
         warnings.Clear();
 
@@ -126,7 +137,7 @@ public class FtmsDevice : ITreadmillDevice
 
         try
         {
-            var (connected, failure) = await connector.ConnectAsync(bluetoothAddress);
+            var (connected, failure) = await OpenLinkAsync(bluetoothAddress, cancellationToken);
             if (connected is null)
             {
                 warnings.Add(failure ?? "Connect failed.");
@@ -136,28 +147,28 @@ public class FtmsDevice : ITreadmillDevice
             link = connected;
             link.Disconnected += OnLinkDisconnected;
 
-            ControlPoint = await link.GetCharacteristicAsync(FtmsConstants.FitnessMachineControlPoint);
-            var treadmillData = await link.GetCharacteristicAsync(FtmsConstants.TreadmillData);
-            var status = await link.GetCharacteristicAsync(FtmsConstants.FitnessMachineStatus);
-            SupportedSpeedRange = await link.GetCharacteristicAsync(FtmsConstants.SupportedSpeedRange);
+            ControlPoint = await Bounded(link.GetCharacteristicAsync(FtmsConstants.FitnessMachineControlPoint), cancellationToken);
+            var treadmillData = await Bounded(link.GetCharacteristicAsync(FtmsConstants.TreadmillData), cancellationToken);
+            var status = await Bounded(link.GetCharacteristicAsync(FtmsConstants.FitnessMachineStatus), cancellationToken);
+            SupportedSpeedRange = await Bounded(link.GetCharacteristicAsync(FtmsConstants.SupportedSpeedRange), cancellationToken);
 
             await SubscribeAsync(ControlPoint, new SubscriptionSpec(
                 Indicate: true,
                 bytes => ControlPointIndicationReceived?.Invoke(this, bytes),
                 NotFoundWarning: "Control Point (0x2AD9) characteristic not found — speed/start/stop writes are impossible.",
-                SubscribeFailWarningFormat: "Control Point indicate subscription failed: {0}. Control responses will never arrive."));
+                SubscribeFailWarningFormat: "Control Point indicate subscription failed: {0}. Control responses will never arrive."), cancellationToken);
 
             await SubscribeAsync(treadmillData, new SubscriptionSpec(
                 Indicate: false,
                 bytes => TreadmillDataReceived?.Invoke(this, bytes),
                 NotFoundWarning: "Treadmill Data (0x2ACD) characteristic not found — current speed readback disabled.",
-                SubscribeFailWarningFormat: "Treadmill Data notify subscription failed: {0}. Current speed readback will never update."));
+                SubscribeFailWarningFormat: "Treadmill Data notify subscription failed: {0}. Current speed readback will never update."), cancellationToken);
 
             await SubscribeAsync(status, new SubscriptionSpec(
                 Indicate: false,
                 bytes => FitnessMachineStatusReceived?.Invoke(this, bytes),
                 NotFoundWarning: null,
-                SubscribeFailWarningFormat: "Fitness Machine Status notify subscription failed: {0}."));
+                SubscribeFailWarningFormat: "Fitness Machine Status notify subscription failed: {0}."), cancellationToken);
 
             return true;
         }
@@ -170,6 +181,32 @@ public class FtmsDevice : ITreadmillDevice
             return false;
         }
     }
+
+    /// <summary>Opens the link within the step timeout, releasing one that only arrives after it was given up on.</summary>
+    /// <param name="bluetoothAddress">The device's address.</param>
+    /// <param name="cancellationToken">Gives up on the connection.</param>
+    /// <returns>A task completing with the connector's result.</returns>
+    private async Task<(IBleLink? Link, string? Failure)> OpenLinkAsync(ulong bluetoothAddress, CancellationToken cancellationToken)
+    {
+        var opening = connector.ConnectAsync(bluetoothAddress);
+        try
+        {
+            return await Bounded(opening, cancellationToken);
+        }
+        catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
+        {
+            _ = opening.ContinueWith(
+                late => late.Result.Link?.Dispose(), CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
+            throw;
+        }
+    }
+
+    /// <summary>Waits for a Bluetooth call, giving up after the step timeout.</summary>
+    /// <typeparam name="T">What the call returns.</typeparam>
+    /// <param name="call">The call in progress.</param>
+    /// <param name="cancellationToken">Gives up sooner.</param>
+    /// <returns>A task completing with the call's result; it throws <see cref="TimeoutException"/> once the time is up.</returns>
+    private Task<T> Bounded<T>(Task<T> call, CancellationToken cancellationToken = default) => call.WaitAsync(stepTimeout, cancellationToken);
 
     /// <summary>Raises <see cref="ConnectionLost"/> when the link reports the device disconnected.</summary>
     /// <param name="sender">The link that dropped.</param>
@@ -190,8 +227,9 @@ public class FtmsDevice : ITreadmillDevice
     /// <summary>Attaches a value handler to <paramref name="characteristic"/> and enables its notifications or indications.</summary>
     /// <param name="characteristic">The characteristic to subscribe to, or null if it wasn't found (then only the not-found warning is added, if <paramref name="spec"/> has one).</param>
     /// <param name="spec">The CCCD mode, event to raise and warnings to use.</param>
+    /// <param name="cancellationToken">Gives up on the CCCD write.</param>
     /// <returns>A task that completes once the CCCD write has finished. A non-success CCCD status is recorded in <see cref="LastConnectWarnings"/>; an exception from the write propagates.</returns>
-    private async Task SubscribeAsync(IGattCharacteristicPort? characteristic, SubscriptionSpec spec)
+    private async Task SubscribeAsync(IGattCharacteristicPort? characteristic, SubscriptionSpec spec, CancellationToken cancellationToken)
     {
         if (characteristic == null)
         {
@@ -207,7 +245,7 @@ public class FtmsDevice : ITreadmillDevice
         };
         subscriptions.Add(characteristic);
 
-        var failedStatus = await characteristic.SubscribeAsync(spec.Indicate);
+        var failedStatus = await Bounded(characteristic.SubscribeAsync(spec.Indicate), cancellationToken);
         if (failedStatus != null)
             warnings.Add(string.Format(spec.SubscribeFailWarningFormat, failedStatus));
     }
@@ -238,7 +276,7 @@ public class FtmsDevice : ITreadmillDevice
         ControlPointIndicationReceived += handler;
         try
         {
-            if (!await controlPoint.WriteAsync(data, controlPoint.SupportsWriteWithResponse))
+            if (!await Bounded(controlPoint.WriteAsync(data, controlPoint.SupportsWriteWithResponse)))
                 return new ControlPointWriteResult(opcode, writeSucceeded: false, indicationReceived: false, resultCode: null);
 
             var winner = await Task.WhenAny(tcs.Task, Task.Delay(indicationTimeout));
@@ -280,7 +318,7 @@ public class FtmsDevice : ITreadmillDevice
 
         try
         {
-            var bytes = await characteristic.ReadAsync();
+            var bytes = await Bounded(characteristic.ReadAsync());
             return bytes is null ? null : ParseSupportedSpeedRange(bytes);
         }
         catch (Exception)

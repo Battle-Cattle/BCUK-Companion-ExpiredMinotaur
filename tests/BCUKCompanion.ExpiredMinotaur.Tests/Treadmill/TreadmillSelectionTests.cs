@@ -1,0 +1,54 @@
+using BCUKCompanion.ExpiredMinotaur.Treadmill;
+using BCUKCompanion.ExpiredMinotaur.Treadmill.Ble;
+using Xunit;
+
+namespace BCUKCompanion.ExpiredMinotaur.Tests.Treadmill;
+
+public sealed class TreadmillSelectionTests
+{
+    private static readonly FitnessMachine Mine = new(1, "Mine");
+    private static readonly FitnessMachine Other = new(2, "Other");
+
+    [Fact]
+    public void Select_UsesTheRememberedMachine() =>
+        Assert.Equal(Mine, TreadmillSelection.Select([Other, Mine], 1, canAsk: true).Machine);
+
+    [Fact]
+    public void Select_UsesALoneMachineWhenNoneIsRemembered() =>
+        Assert.Equal(Other, TreadmillSelection.Select([Other], null, canAsk: false).Machine);
+
+    [Theory]
+    [InlineData(null, 2)]
+    [InlineData(1UL, 1)]
+    public void Select_AsksOrExplainsWhenItCantTell(ulong? remembered, int count)
+    {
+        FitnessMachine[] found = [Other, new(3, "Third")];
+
+        Assert.True(TreadmillSelection.Select(found[..count], remembered, canAsk: true).Ask);
+        var unattended = TreadmillSelection.Select(found[..count], remembered, canAsk: false);
+        Assert.Null(unattended.Machine);
+        Assert.NotNull(unattended.Problem);
+    }
+
+    [Fact]
+    public void Memory_SurvivesARestartUntilForgotten()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"bcuk-treadmill-{Guid.NewGuid():N}");
+        try
+        {
+            new TreadmillDeviceMemory(file).Remember(0xA1B2C3D4E5F6);
+            var reloaded = new TreadmillDeviceMemory(file);
+            Assert.Equal(0xA1B2C3D4E5F6UL, reloaded.Address);
+
+            reloaded.Forget();
+            Assert.Null(new TreadmillDeviceMemory(file).Address);
+
+            File.WriteAllText(file, "connected");
+            Assert.Null(new TreadmillDeviceMemory(file).Address);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+}

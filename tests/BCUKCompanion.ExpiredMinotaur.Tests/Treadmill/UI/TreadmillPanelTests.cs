@@ -1,5 +1,8 @@
 using System.Windows.Controls;
+using BCUKCompanion.ExpiredMinotaur.Treadmill;
+using BCUKCompanion.ExpiredMinotaur.Treadmill.Ble;
 using BCUKCompanion.ExpiredMinotaur.Treadmill.UI;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace BCUKCompanion.ExpiredMinotaur.Tests.Treadmill.UI;
@@ -69,4 +72,54 @@ public sealed class TreadmillPanelTests
         });
         treadmill.Client.Dispose();
     }
+
+    [SkippableTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Connect_WithSeveralMachines_AsksWhichOne(bool choose)
+    {
+        WindowsOnly.Skip();
+        var time = new FakeTimeProvider();
+        var watcher = new FakeAdvertisementWatcher();
+        watcher.OnStart.Add(new BleAdvertisement(1, [FtmsConstants.FitnessMachineService], "Bike"));
+        watcher.OnStart.Add(new BleAdvertisement(2, [FtmsConstants.FitnessMachineService], "Walker"));
+        var devices = new List<FakeTreadmillDevice>();
+        using var client = new TreadmillClient(
+            new FitnessMachineScanner(() => watcher, time, TimeSpan.FromSeconds(3)),
+            () =>
+            {
+                var device = new FakeTreadmillDevice { SpeedWhileReadingRange = 3.0 };
+                devices.Add(device);
+                return device;
+            },
+            time);
+        WpfTest.Run(async () =>
+        {
+            var panel = new TreadmillPanel(client);
+            panel.ShowDialogWindow = window => WpfTest.ShowDialog(window, dialog =>
+            {
+                if (choose)
+                {
+                    WpfTest.All<ListBox>(dialog).Single().SelectedIndex = 1;
+                    WpfTest.Click(dialog, "Connect");
+                }
+                else
+                {
+                    WpfTest.Click(dialog, "Cancel");
+                }
+
+                return Task.CompletedTask;
+            });
+
+            WpfTest.Click(panel, "Connect Treadmill");
+            time.Advance(TimeSpan.FromSeconds(3));
+
+            var expected = choose ? "Connected to Walker." : "Connect cancelled.";
+            await WpfTest.WaitUntil(() => WpfTest.Texts(panel).Contains(expected));
+            Assert.Equal(choose ? [2UL] : [], devices[0].ConnectedAddresses);
+            await WpfTest.WaitUntil(() => WpfTest.Button(panel, "Forget Treadmill").IsEnabled == choose);
+            panel.Detach();
+        });
+    }
 }
+

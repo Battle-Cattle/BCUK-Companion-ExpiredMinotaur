@@ -180,7 +180,7 @@ internal sealed class WinRtAdvertisementWatcher : IAdvertisementWatcher
     public WinRtAdvertisementWatcher()
     {
         watcher.Received += (_, args) =>
-            Received?.Invoke(this, new BleAdvertisement(args.BluetoothAddress, args.Advertisement.ServiceUuids.ToList()));
+            Received?.Invoke(this, new BleAdvertisement(args.BluetoothAddress, args.Advertisement.ServiceUuids.ToList(), args.Advertisement.LocalName));
     }
 
     /// <inheritdoc/>

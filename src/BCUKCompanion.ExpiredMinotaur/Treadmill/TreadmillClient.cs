@@ -85,20 +85,44 @@ public sealed class TreadmillClient : IDisposable
     /// <summary>The belt speed the treadmill last reported, in km/h.</summary>
     public double CurrentSpeedKmh => speed.CurrentSpeedKmh;
 
-    /// <summary>Creates a disconnected client; call <see cref="ConnectAsync"/> to find and connect to the treadmill.</summary>
+    /// <summary>Creates a disconnected client; call <see cref="ConnectAsync(CancellationToken)"/> to find and connect to the treadmill.</summary>
     public TreadmillClient()
         : this(new FitnessMachineScanner(), () => new FtmsDevice(), TimeProvider.System)
     {
     }
 
+    /// <summary>Creates a disconnected client that remembers its treadmill between runs.</summary>
+    /// <param name="memoryFile">Where the treadmill's address is kept.</param>
+    public TreadmillClient(string memoryFile)
+        : this(new FitnessMachineScanner(), () => new FtmsDevice(), TimeProvider.System, new TreadmillDeviceMemory(memoryFile))
+    {
+    }
+
+    private readonly TreadmillDeviceMemory memory;
+
+    /// <summary>Whether a particular treadmill is remembered, and so the only one reconnected to automatically.</summary>
+    public bool HasRememberedTreadmill => memory.Address is not null;
+
+    /// <summary>Disconnects, stopping any automatic reconnecting, and forgets the treadmill.</summary>
+    /// <returns>A task that completes once it's forgotten.</returns>
+    public async Task ForgetTreadmillAsync()
+    {
+        await DisconnectAsync().ConfigureAwait(false);
+        memory.Forget();
+        RaiseStatus("Treadmill forgotten. Click Connect Treadmill to find one.");
+    }
+
     /// <summary>Creates a disconnected client over other parts, so tests can stand in for the treadmill and the clock.</summary>
-    /// <param name="scanner">Finds the treadmill's address on <see cref="ConnectAsync"/>.</param>
+    /// <param name="scanner">Finds the treadmill's address on <see cref="ConnectAsync(CancellationToken)"/>.</param>
     /// <param name="createDevice">Creates a fresh, unconnected device; called now and after every disconnect.</param>
     /// <param name="timeProvider">The clock for speed readings, the first-reading wait and the follow timer.</param>
-    internal TreadmillClient(FitnessMachineScanner scanner, Func<ITreadmillDevice> createDevice, TimeProvider timeProvider)
+    /// <param name="memory">The treadmill to prefer; null to remember it only while this client lives.</param>
+    internal TreadmillClient(
+        FitnessMachineScanner scanner, Func<ITreadmillDevice> createDevice, TimeProvider timeProvider, TreadmillDeviceMemory? memory = null)
     {
         this.timeProvider = timeProvider;
-        setup = new TreadmillConnectionSetup(scanner, speed, timeProvider, RaiseStatus);
+        this.memory = memory ?? new TreadmillDeviceMemory();
+        setup = new TreadmillConnectionSetup(scanner, speed, timeProvider, RaiseStatus, this.memory);
         followTimer = timeProvider.CreateTimer(_ => _ = FollowBeltSpeedAsync(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         devices = new TreadmillDeviceSlot(createDevice, AttachDeviceEvents);
     }
@@ -137,9 +161,26 @@ public sealed class TreadmillClient : IDisposable
     /// </summary>
     /// <param name="cancellationToken">Cancels the scan and the wait for the first speed reading.</param>
     /// <returns>True once connected; false if already connected, nothing was found, or it failed.</returns>
-    public async Task<bool> ConnectAsync(CancellationToken cancellationToken = default)
+    public Task<bool> ConnectAsync(CancellationToken cancellationToken = default) => ConnectAndReportAsync(null, cancellationToken);
+
+    /// <summary>Like <see cref="ConnectAsync(CancellationToken)"/>, for a connect the user asked for and can be asked about.</summary>
+    /// <param name="choose">
+    /// Asks which machine to use when several answer, or the remembered one doesn't; returns null for none of them.
+    /// </param>
+    /// <param name="cancellationToken">Cancels the scan, the connection or the wait for the first speed reading.</param>
+    /// <returns>True once connected; false if already connected, nothing was chosen, or it failed.</returns>
+    public Task<bool> ConnectAsync(
+        Func<IReadOnlyList<FitnessMachine>, Task<FitnessMachine?>> choose, CancellationToken cancellationToken = default) =>
+        ConnectAndReportAsync(choose, cancellationToken);
+
+    /// <summary>Connects, then raises <see cref="ConnectionChanged"/> once the client's lock has been released.</summary>
+    /// <param name="choose">Asks the user which machine to use, or null.</param>
+    /// <param name="cancellationToken">Cancels the connect.</param>
+    /// <returns>A task completing with whether it connected.</returns>
+    private async Task<bool> ConnectAndReportAsync(
+        Func<IReadOnlyList<FitnessMachine>, Task<FitnessMachine?>>? choose, CancellationToken cancellationToken)
     {
-        if (await ConnectUnderLockAsync(cancellationToken).ConfigureAwait(false) is not { } sequence)
+        if (await ConnectUnderLockAsync(choose, cancellationToken).ConfigureAwait(false) is not { } sequence)
         {
             return false;
         }
@@ -149,10 +190,12 @@ public sealed class TreadmillClient : IDisposable
         return true;
     }
 
-    /// <summary>Does <see cref="ConnectAsync"/>'s work while holding the client's lock.</summary>
+    /// <summary>Does <see cref="ConnectAsync(CancellationToken)"/>'s work while holding the client's lock.</summary>
+    /// <param name="choose">Asks the user which machine to use, or null.</param>
     /// <param name="cancellationToken">Cancels the scan and the wait for the first speed reading.</param>
     /// <returns>A task whose result is the connection change's sequence number once connected; null if already connected, nothing was found, or it failed.</returns>
-    private async Task<long?> ConnectUnderLockAsync(CancellationToken cancellationToken)
+    private async Task<long?> ConnectUnderLockAsync(
+        Func<IReadOnlyList<FitnessMachine>, Task<FitnessMachine?>>? choose, CancellationToken cancellationToken)
     {
         // Held for the entire method — see the writeLock field comment — so a concurrent
         // DisconnectAsync can never dispose/replace the device/`controlPointService` out from
@@ -177,7 +220,7 @@ public sealed class TreadmillClient : IDisposable
                 return null;
             }
 
-            var service = await setup.RunAsync(devices.Current, cancellationToken).ConfigureAwait(false);
+            var service = await setup.RunAsync(devices.Current, cancellationToken, choose).ConfigureAwait(false);
             if (service is null)
             {
                 // A step failed (already reported via RaiseStatus). Cleanup happens in `finally`
@@ -201,9 +244,8 @@ public sealed class TreadmillClient : IDisposable
 
             followTimer.Change(FollowInterval, FollowInterval);
             var warnings = devices.Current.LastConnectWarnings;
-            RaiseStatus(warnings.Count > 0
-                ? $"Connected. WARNING: {string.Join(" | ", warnings)}"
-                : "Connected.");
+            var connected = setup.ConnectedName.Length > 0 ? $"Connected to {setup.ConnectedName}." : "Connected.";
+            RaiseStatus(warnings.Count > 0 ? $"{connected} WARNING: {string.Join(" | ", warnings)}" : connected);
             return connectedSequence;
         }
         finally

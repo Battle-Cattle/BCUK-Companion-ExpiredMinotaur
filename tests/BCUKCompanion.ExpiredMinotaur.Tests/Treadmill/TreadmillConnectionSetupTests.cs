@@ -13,6 +13,7 @@ public sealed class TreadmillConnectionSetupTests
     private readonly FakeTreadmillDevice device = new() { SpeedWhileReadingRange = 3.0 };
     private readonly TreadmillSpeedControl speed = new();
     private readonly ConcurrentQueue<string> statuses = new();
+    private readonly TreadmillDeviceMemory memory = new();
     private readonly TreadmillConnectionSetup setup;
 
     public TreadmillConnectionSetupTests()
@@ -21,7 +22,7 @@ public sealed class TreadmillConnectionSetupTests
         // Stands in for the client, which feeds the device's speed readings to the speed state.
         device.TreadmillDataReceived += (_, data) =>
             speed.RecordBeltSpeed(TreadmillDataParser.Parse(data).InstantaneousSpeedKmh ?? 0, time.GetUtcNow().UtcDateTime);
-        setup = new TreadmillConnectionSetup(new FitnessMachineScanner(() => watcher, time), speed, time, statuses.Enqueue);
+        setup = new TreadmillConnectionSetup(new FitnessMachineScanner(() => watcher, time), speed, time, statuses.Enqueue, memory);
     }
 
     [Fact]
@@ -38,6 +39,42 @@ public sealed class TreadmillConnectionSetupTests
         Assert.Equal(3.0, speed.TargetSpeedKmh);
         Assert.Equal(["Scanning...", "Connecting...", "Requesting control..."], statuses);
         Assert.Equal(new byte[] { FtmsConstants.Opcode.RequestControl }, Assert.Single(device.Writes));
+    }
+
+    [Fact]
+    public async Task RunAsync_RemembersTheMachineItConnectedTo()
+    {
+        Assert.NotNull(await setup.RunAsync(device, CancellationToken.None));
+
+        Assert.Equal(1UL, memory.Address);
+    }
+
+    [Fact]
+    public async Task RunAsync_WithoutAskingIgnoresAMachineOtherThanTheRememberedOne()
+    {
+        memory.Remember(2);
+
+        var run = setup.RunAsync(device, CancellationToken.None);
+        time.Advance(TreadmillConnectionSetup.ScanTimeout);
+
+        Assert.Null(await run);
+        Assert.Empty(device.ConnectedAddresses);
+        Assert.Equal("Your treadmill wasn't found. Click Connect Treadmill to use a different one.", statuses.Last());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RunAsync_AsksWhenTheRememberedMachineIsMissing(bool accept)
+    {
+        memory.Remember(2);
+
+        var run = setup.RunAsync(device, CancellationToken.None, found => Task.FromResult(accept ? found[0] : null));
+        time.Advance(TreadmillConnectionSetup.ScanTimeout);
+
+        Assert.Equal(accept, await run is not null);
+        Assert.Equal(accept ? 1UL : 2UL, memory.Address);
+        Assert.Equal(accept, device.ConnectedAddresses.Count == 1);
     }
 
     [Fact]

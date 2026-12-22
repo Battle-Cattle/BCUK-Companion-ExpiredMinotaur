@@ -55,6 +55,31 @@ public sealed class TreadmillClientTests : IDisposable
     }
 
     [Fact]
+    public async Task ForgetTreadmillAsync_DisconnectsAndForgets()
+    {
+        await ConnectAsync();
+        Assert.True(client.HasRememberedTreadmill);
+        var changes = new List<TreadmillConnectionChange>();
+        client.ConnectionChanged += (_, e) => changes.Add(e.Change);
+
+        await client.ForgetTreadmillAsync();
+
+        Assert.False(client.IsConnected);
+        Assert.False(client.HasRememberedTreadmill);
+        Assert.Equal([TreadmillConnectionChange.Disconnected], changes);
+    }
+
+    [Fact]
+    public async Task ConnectAsync_ReportsTheMachinesName()
+    {
+        watcher.OnStart[0] = watcher.OnStart[0] with { LocalName = "Walker" };
+
+        Assert.True(await client.ConnectAsync(found => Task.FromResult<FitnessMachine?>(found[0])));
+
+        Assert.Equal("Connected to Walker.", statuses.Last());
+    }
+
+    [Fact]
     public async Task ConnectAsync_ReportsTheDevicesSetupWarnings()
     {
         Device.Warnings.AddRange(["first", "second"]);

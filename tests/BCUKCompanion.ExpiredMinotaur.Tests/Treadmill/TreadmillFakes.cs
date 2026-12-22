@@ -8,6 +8,8 @@ internal sealed class FakeTreadmillDevice : ITreadmillDevice
 {
     private readonly Queue<Func<ControlPointWriteResult>> answers = new();
 
+    public List<ulong> ConnectedAddresses { get; } = [];
+
     public bool ConnectSucceeds { get; set; } = true;
 
     public Exception? ConnectThrows { get; set; }
@@ -48,8 +50,9 @@ internal sealed class FakeTreadmillDevice : ITreadmillDevice
 
     public void LoseConnection() => ConnectionLost?.Invoke(this, EventArgs.Empty);
 
-    public Task<bool> ConnectAsync(ulong bluetoothAddress)
+    public Task<bool> ConnectAsync(ulong bluetoothAddress, CancellationToken cancellationToken = default)
     {
+        ConnectedAddresses.Add(bluetoothAddress);
         if (ConnectThrows is not null)
         {
             return Task.FromException<bool>(ConnectThrows);
