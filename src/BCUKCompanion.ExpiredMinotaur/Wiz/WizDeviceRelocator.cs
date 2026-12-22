@@ -42,9 +42,10 @@ public sealed class WizDeviceRelocator
     /// <param name="device">The device that didn't answer at its saved address.</param>
     /// <param name="cancellationToken">Ends the search early.</param>
     /// <returns>
-    /// A task whose result is the device at its new address, already saved and reported through
-    /// <see cref="Relocated"/>; or null when it has no MAC address, wasn't found, or answered from
-    /// the address it already had.
+    /// A task whose result is the device at its new address, or null when it has no MAC address, wasn't
+    /// found, or answered from the address it already had. The new address is normally saved and
+    /// reported through <see cref="Relocated"/>; it is neither when the saved record changed meanwhile
+    /// or another entry has that address, and not saved if the file can't be written.
     /// </returns>
     public async Task<WizDevice?> RelocateAsync(WizDevice device, CancellationToken cancellationToken)
     {

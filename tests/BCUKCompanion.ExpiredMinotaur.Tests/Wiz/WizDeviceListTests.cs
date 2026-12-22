@@ -475,6 +475,16 @@ public sealed class WizDeviceListTests
 
         Assert.Equal("192.168.1.30", Assert.Single(candidates).PickedAddress);
         Assert.True(WizDeviceList.DefaultsToNo(candidates));
-        Assert.Contains("adding at 192.168.1.30 reports this MAC too", WizDeviceList.ConfirmMacBindingMessage(candidates));
+        Assert.Contains("adding at 192.168.1.30 reports this MAC too: Yes gives it to this entry", WizDeviceList.ConfirmMacBindingMessage(candidates));
     }
+
+    [Theory]
+    [InlineData(62, 62, "\U0001F4A1")]
+    [InlineData(63, 63, "")]
+    public void DisplayName_NeverCutsACharacterInHalf(int before, int kept, string emoji) =>
+        Assert.Equal(new string('a', kept) + emoji, WizDeviceList.DisplayName(new string('a', before) + "\U0001F4A1"));
+
+    [Fact]
+    public void DisplayName_DropsFormattingCharactersMadeOfSurrogatePairs() =>
+        Assert.Equal("Desk", WizDeviceList.DisplayName("Desk\U000E0001"));
 }

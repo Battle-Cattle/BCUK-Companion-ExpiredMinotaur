@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Text;
 
 namespace BCUKCompanion.ExpiredMinotaur.Wiz;
 
@@ -325,7 +326,7 @@ internal static class WizDeviceList
         var line = $"  {DisplayName(device.Name)} - {device.IpAddress} - MAC {device.MacAddress}";
         if (candidate.PickedAddress is { } picked)
         {
-            line += $" (the device you're adding at {picked} reports this MAC too, and will be added without it)";
+            line += $" (the device you're adding at {picked} reports this MAC too: Yes gives it to this entry, No leaves it with the new device)";
         }
 
         return candidate.IsTypeMismatch
@@ -343,12 +344,29 @@ internal static class WizDeviceList
     /// </summary>
     /// <param name="name">The name as stored or reported.</param>
     /// <returns>The cleaned name.</returns>
-    public static string DisplayName(string name) =>
-        new(name
-            .Where(c => !char.IsControl(c) && char.GetUnicodeCategory(c) is not (UnicodeCategory.Format
-                or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator))
-            .Take(MaxDeviceNameLength)
-            .ToArray());
+    public static string DisplayName(string name)
+    {
+        // By rune, not char: some formatting characters are surrogate pairs, and the cap mustn't split one.
+        var cleaned = new StringBuilder(MaxDeviceNameLength);
+        foreach (var rune in name.EnumerateRunes().Where(IsDisplayable))
+        {
+            if (cleaned.Length + rune.Utf16SequenceLength > MaxDeviceNameLength)
+            {
+                break;
+            }
+
+            cleaned.Append(rune.ToString());
+        }
+
+        return cleaned.ToString();
+    }
+
+    /// <summary>Whether a character can be shown in a one-line device name.</summary>
+    /// <param name="rune">The character.</param>
+    /// <returns>False for control, formatting, and line or paragraph separator characters.</returns>
+    private static bool IsDisplayable(Rune rune) =>
+        Rune.GetUnicodeCategory(rune) is not (UnicodeCategory.Control or UnicodeCategory.Format
+            or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator);
 
     /// <summary>The longest module name shown in a prompt; real ones are about 20 characters.</summary>
     private const int MaxModuleNameLength = 40;

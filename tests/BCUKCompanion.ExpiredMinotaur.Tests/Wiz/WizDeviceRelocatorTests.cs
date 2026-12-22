@@ -102,20 +102,24 @@ public sealed class WizDeviceRelocatorTests : IDisposable
     }
 
     [Fact]
-    public async Task ASaveDuringAnUpdate_WaitsForItAndIsNotOverwritten()
+    public void ASaveDuringAnUpdate_WaitsForItAndIsNotOverwritten()
     {
         var device = SavedDevice("192.168.1.20");
         var edited = device with { Name = "Edited" };
-        Task? saving = null;
+        var saving = new Thread(() => store.Save(new ActionsConfig { Devices = [edited] }));
 
         store.Update(config =>
         {
-            saving = Task.Run(() => store.Save(new ActionsConfig { Devices = [edited] }));
-            Assert.False(saving.Wait(TimeSpan.FromMilliseconds(200)));
+            saving.Start();
+
+            // Wait until the save is seen blocked, so a thread that merely hasn't run yet can't pass.
+            Assert.True(SpinWait.SpinUntil(
+                () => !saving.IsAlive || saving.ThreadState.HasFlag(ThreadState.WaitSleepJoin), TimeSpan.FromSeconds(5)));
+            Assert.True(saving.IsAlive);
             config.Devices[0] = device with { IpAddress = "192.168.1.45" };
             return true;
         });
-        await saving!.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(saving.Join(TimeSpan.FromSeconds(5)));
 
         Assert.Equal(edited, Assert.Single(store.Load().Devices));
     }
