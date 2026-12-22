@@ -922,6 +922,7 @@ public sealed class TreadmillClientTests : IDisposable
         Device.ReportSpeed(9.0);
         Device.ConnectSucceeds = false;
         Assert.False(await client.ConnectAsync());
+        Assert.Equal(0, client.CurrentSpeedKmh);
 
         // The retry hears no speed of its own.
         Device.SpeedWhileReadingRange = null;
