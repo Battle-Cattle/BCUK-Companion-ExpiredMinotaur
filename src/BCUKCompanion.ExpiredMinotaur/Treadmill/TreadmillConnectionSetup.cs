@@ -72,8 +72,8 @@ internal sealed class TreadmillConnectionSetup
             }
 
             var controlPointService = new ControlPointService(device);
-            await ReadSpeedRangeAsync(device, controlPointService).ConfigureAwait(false);
-            await RequestControlAsync(controlPointService).ConfigureAwait(false);
+            await ReadSpeedRangeAsync(device, controlPointService, cancellationToken).ConfigureAwait(false);
+            await RequestControlAsync(controlPointService, cancellationToken).ConfigureAwait(false);
             if (!await SeedTargetAsync(firstReading, cancellationToken).ConfigureAwait(false))
             {
                 return null;
@@ -82,6 +82,12 @@ internal sealed class TreadmillConnectionSetup
             memory.Remember(machine.Address);
             ConnectedName = machine.Name;
             return controlPointService;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The caller drops the connection, and with it whatever call was left unanswered.
+            reportStatus("Connect cancelled.");
+            return null;
         }
         finally
         {
@@ -142,14 +148,15 @@ internal sealed class TreadmillConnectionSetup
     /// </summary>
     /// <param name="device">The connected device to read the range from.</param>
     /// <param name="controlPointService">The new connection's Control Point service, which checks targets against the range.</param>
+    /// <param name="cancellationToken">Stops waiting for the read.</param>
     /// <returns>A task that completes once the range is applied.</returns>
-    private async Task ReadSpeedRangeAsync(ITreadmillDevice device, ControlPointService controlPointService)
+    private async Task ReadSpeedRangeAsync(ITreadmillDevice device, ControlPointService controlPointService, CancellationToken cancellationToken)
     {
         // Reset to the hardcoded defaults first: otherwise a reconnect to a different device whose
         // read fails would leave the previous device's values in place instead of the defaults.
         speed.Range = TreadmillSpeedRange.Default;
 
-        var (range, warning) = TreadmillSpeedRange.FromDevice(await device.ReadSupportedSpeedRangeAsync().ConfigureAwait(false));
+        var (range, warning) = TreadmillSpeedRange.FromDevice(await device.ReadSupportedSpeedRangeAsync().WaitAsync(cancellationToken).ConfigureAwait(false));
         speed.Range = range;
         controlPointService.MinSpeedKmh = range.MinKmh;
         controlPointService.MaxSpeedKmh = range.MaxKmh;
@@ -161,11 +168,13 @@ internal sealed class TreadmillConnectionSetup
 
     /// <summary>Requests control of the treadmill, reporting a status if it's refused. The connection carries on either way.</summary>
     /// <param name="controlPointService">The new connection's Control Point service.</param>
+    /// <param name="cancellationToken">Stops the request being sent, or the wait for its answer.</param>
     /// <returns>A task that completes once the treadmill has answered.</returns>
-    private async Task RequestControlAsync(ControlPointService controlPointService)
+    private async Task RequestControlAsync(ControlPointService controlPointService, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         reportStatus("Requesting control...");
-        var controlResult = await controlPointService.RequestControlAsync().ConfigureAwait(false);
+        var controlResult = await controlPointService.RequestControlAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
         if (controlResult.TimedOut)
         {
             throw new TimeoutException("The treadmill didn't accept the control request in time.");

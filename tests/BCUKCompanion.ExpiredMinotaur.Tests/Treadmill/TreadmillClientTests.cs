@@ -566,4 +566,59 @@ public sealed class TreadmillClientTests : IDisposable
             Directory.Delete(directory, recursive: true);
         }
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DisconnectAsync_CancelsAConnectWaitingOnTheTreadmill(bool duringRangeRead)
+    {
+        var treadmill = new FakeTreadmill(() => new FakeTreadmillDevice { RangeReadHangs = duringRangeRead, WritesHang = !duringRangeRead });
+        using var hung = treadmill.Client;
+        var connecting = hung.ConnectAsync();
+
+        await hung.DisconnectAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.False(await connecting);
+        Assert.False(hung.IsConnected);
+        Assert.True(treadmill.Devices[0].Disposed);
+        Assert.Equal(duringRangeRead ? 0 : 1, treadmill.Devices[0].Writes.Count);
+    }
+
+    [Fact]
+    public async Task DisconnectAsync_CancelsAConnectWaitingOnTheChooser()
+    {
+        watcher.OnStart.Add(new BleAdvertisement(2, [FtmsConstants.FitnessMachineService]));
+        var answer = new TaskCompletionSource<FitnessMachine?>();
+        var scanner = new FitnessMachineScanner(() => watcher, time, TimeSpan.FromSeconds(3));
+        using var waiting = new TreadmillClient(scanner, () => new FakeTreadmillDevice(), time);
+        var connecting = waiting.ConnectAsync(_ => answer.Task);
+        var queued = waiting.ConnectAsync();
+        time.Advance(TimeSpan.FromSeconds(3));
+
+        await waiting.DisconnectAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.False(await connecting);
+        Assert.False(await queued);
+    }
+
+    [Fact]
+    public async Task ForgettingLastsAcrossARestart()
+    {
+        var file = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+        try
+        {
+            new TreadmillDeviceMemory(file).Forget();
+            var device = new FakeTreadmillDevice { SpeedWhileReadingRange = 3.0 };
+            using var restarted = new TreadmillClient(
+                new FitnessMachineScanner(() => watcher, time), () => device, time, new TreadmillDeviceMemory(file));
+
+            // As the launch reconnect would, if its own marker couldn't be deleted.
+            Assert.False(await restarted.ConnectAsync());
+            Assert.Empty(device.ConnectedAddresses);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
 }

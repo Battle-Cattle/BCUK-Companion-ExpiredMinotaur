@@ -8,6 +8,10 @@ namespace BCUKCompanion.ExpiredMinotaur.Treadmill;
 /// <summary>Remembers, best-effort, the Bluetooth address of the treadmill last connected to.</summary>
 internal sealed class TreadmillDeviceMemory
 {
+    // Written in place of an address by Forget. Keeping it in this file makes forgetting one durable
+    // change, whatever happens to the separate "reconnect at launch" marker.
+    private const string ForgottenText = "forgotten";
+
     private readonly string? file;
 
     /// <summary>Loads the remembered address.</summary>
@@ -24,6 +28,9 @@ internal sealed class TreadmillDeviceMemory
     /// <summary>Whether something is remembered in the file but couldn't be read, so no machine can be assumed.</summary>
     public bool IsUnreadable { get; private set; }
 
+    /// <summary>Whether the treadmill was forgotten on purpose and none has been connected since.</summary>
+    public bool IsForgotten { get; private set; }
+
     /// <summary>Whether the last <see cref="Remember"/> couldn't be saved, so it only lasts while the app runs.</summary>
     public bool SaveFailed { get; private set; }
 
@@ -33,20 +40,22 @@ internal sealed class TreadmillDeviceMemory
     {
         Address = address;
         IsUnreadable = false;
+        IsForgotten = false;
         SaveFailed = !TryWrite(path => AtomicFile.WriteAllText(path, address.ToString(CultureInfo.InvariantCulture)));
     }
 
     /// <summary>Forgets the machine, so the next connect starts afresh.</summary>
-    /// <returns>False if the file couldn't be deleted, in which case the machine is still remembered.</returns>
+    /// <returns>False if that couldn't be saved, in which case the machine is still remembered.</returns>
     public bool Forget()
     {
-        if (!TryWrite(File.Delete))
+        if (!TryWrite(path => AtomicFile.WriteAllText(path, ForgottenText)))
         {
             return false;
         }
 
         Address = null;
         IsUnreadable = false;
+        IsForgotten = true;
         return true;
     }
 
@@ -61,7 +70,14 @@ internal sealed class TreadmillDeviceMemory
 
         try
         {
-            if (ulong.TryParse(File.ReadAllText(file), NumberStyles.None, CultureInfo.InvariantCulture, out var address))
+            var text = File.ReadAllText(file);
+            if (text == ForgottenText)
+            {
+                IsForgotten = true;
+                return null;
+            }
+
+            if (ulong.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var address))
             {
                 return address;
             }

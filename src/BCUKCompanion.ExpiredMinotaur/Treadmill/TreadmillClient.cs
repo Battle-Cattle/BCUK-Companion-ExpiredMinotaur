@@ -103,9 +103,13 @@ public sealed class TreadmillClient : IDisposable
     /// <summary>Whether a particular treadmill is remembered, and so the only one reconnected to automatically.</summary>
     public bool HasRememberedTreadmill => memory.Address is not null || memory.IsUnreadable;
 
-    // Set by ForgetTreadmillAsync until the user next clicks Connect, so a reconnect already queued
-    // behind it can't pick up a treadmill and remember it again.
+    // Set by ForgetTreadmillAsync (and by the memory, across restarts) until the user next clicks
+    // Connect, so an unattended reconnect can't pick up a treadmill and remember it again.
     private volatile bool forgotten;
+
+    // Cancelled and replaced by DisconnectAsync and Dispose, to end any connect already under way
+    // before waiting for the lock it holds. Never disposed: a connect may still be linking to it.
+    private CancellationTokenSource teardown = new();
 
     /// <summary>Disconnects, stopping any automatic reconnecting, and forgets the treadmill.</summary>
     /// <returns>A task that completes once it's forgotten.</returns>
@@ -128,6 +132,7 @@ public sealed class TreadmillClient : IDisposable
     {
         this.timeProvider = timeProvider;
         this.memory = memory ?? new TreadmillDeviceMemory();
+        forgotten = this.memory.IsForgotten;
         setup = new TreadmillConnectionSetup(scanner, speed, timeProvider, RaiseStatus, this.memory);
         followTimer = timeProvider.CreateTimer(_ => _ = FollowBeltSpeedAsync(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         devices = new TreadmillDeviceSlot(createDevice, AttachDeviceEvents);
@@ -186,7 +191,19 @@ public sealed class TreadmillClient : IDisposable
     private async Task<bool> ConnectAndReportAsync(
         Func<IReadOnlyList<FitnessMachine>, Task<FitnessMachine?>>? choose, CancellationToken cancellationToken)
     {
-        if (await ConnectUnderLockAsync(choose, cancellationToken).ConfigureAwait(false) is not { } sequence)
+        var torn = teardown.Token;
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, torn);
+        long? connected;
+        try
+        {
+            connected = await ConnectUnderLockAsync(choose, cancel.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (torn.IsCancellationRequested)
+        {
+            return false;
+        }
+
+        if (connected is not { } sequence)
         {
             return false;
         }
@@ -306,7 +323,14 @@ public sealed class TreadmillClient : IDisposable
     /// torn-down instance, exactly like the test app's Disconnect button.
     /// </summary>
     /// <returns>A task that completes once the connection is torn down and the status reported.</returns>
-    public Task DisconnectAsync() => DisconnectAsync(onlyDevice: null, "Disconnected.");
+    public Task DisconnectAsync()
+    {
+        CancelConnects();
+        return DisconnectAsync(onlyDevice: null, "Disconnected.");
+    }
+
+    /// <summary>Cancels any connect under way or waiting, so it releases the lock instead of going on.</summary>
+    private void CancelConnects() => Interlocked.Exchange(ref teardown, new CancellationTokenSource()).Cancel();
 
     /// <summary>
     /// Tears down the connection (see <see cref="DisconnectAsync()"/>) and reports
@@ -494,6 +518,7 @@ public sealed class TreadmillClient : IDisposable
         // never touch the device/`followTimer` once we've disposed them below — even though
         // this method doesn't hold the lock for their whole queue, only for its own turn.
         Interlocked.Exchange(ref disposed, 1);
+        CancelConnects();
 
         // Same race DisconnectAsync() guards against: without the lock, a concurrent
         // NudgeSpeedAsync/FollowBeltSpeedAsync could Release() a SemaphoreSlim we've

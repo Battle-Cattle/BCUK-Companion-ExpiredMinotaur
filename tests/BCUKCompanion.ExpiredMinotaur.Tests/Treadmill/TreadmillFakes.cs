@@ -22,6 +22,11 @@ internal sealed class FakeTreadmillDevice : ITreadmillDevice
     /// <summary>A belt speed to report while connecting, i.e. as soon as notifications are subscribed.</summary>
     public double? SpeedWhileConnecting { get; set; }
 
+    // Set to leave the range read, or every Control Point write, unanswered.
+    public bool RangeReadHangs { get; set; }
+
+    public bool WritesHang { get; set; }
+
     public byte RequestControlResult { get; set; } = FtmsConstants.ResultSuccess;
 
     public List<string> Warnings { get; } = [];
@@ -74,12 +79,19 @@ internal sealed class FakeTreadmillDevice : ITreadmillDevice
             ReportSpeed(speed);
         }
 
-        return Task.FromResult(SpeedRange);
+        return RangeReadHangs
+            ? new TaskCompletionSource<(double MinKmh, double MaxKmh, double IncrementKmh)?>().Task
+            : Task.FromResult(SpeedRange);
     }
 
     public Task<ControlPointWriteResult> WriteControlPointAndAwaitAsync(byte[] data)
     {
         Writes.Add(data);
+        if (WritesHang)
+        {
+            return new TaskCompletionSource<ControlPointWriteResult>().Task;
+        }
+
         if (answers.Count > 0)
         {
             return Task.FromResult(answers.Dequeue()());

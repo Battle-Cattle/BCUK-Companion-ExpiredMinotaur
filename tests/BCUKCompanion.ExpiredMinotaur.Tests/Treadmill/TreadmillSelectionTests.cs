@@ -41,7 +41,13 @@ public sealed class TreadmillSelectionTests
             Assert.Equal(0xA1B2C3D4E5F6UL, reloaded.Address);
 
             reloaded.Forget();
-            Assert.Null(new TreadmillDeviceMemory(file).Address);
+            var forgotten = new TreadmillDeviceMemory(file);
+            Assert.Null(forgotten.Address);
+            Assert.True(forgotten.IsForgotten);
+            Assert.False(forgotten.IsUnreadable);
+
+            forgotten.Remember(1);
+            Assert.False(new TreadmillDeviceMemory(file).IsForgotten);
 
             File.WriteAllText(file, "connected");
             Assert.Null(new TreadmillDeviceMemory(file).Address);
