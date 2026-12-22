@@ -43,6 +43,9 @@ public sealed class WizClient
     /// <summary>How long after one discovery send the next goes out.</summary>
     private readonly TimeSpan discoveryResendInterval;
 
+    /// <summary>Waits out the gap between discovery sends; tests replace it so resends don't depend on the clock.</summary>
+    internal Func<TimeSpan, CancellationToken, Task> DiscoveryResendDelay { get; init; } = Task.Delay;
+
     /// <summary>How many times discovery sends its request within the window; UDP is lossy and one lost datagram would hide a device.</summary>
     private const int DiscoverySends = 3;
 
@@ -267,7 +270,7 @@ public sealed class WizClient
             {
                 if (send > 0)
                 {
-                    await Task.Delay(discoveryResendInterval, cancellationToken).ConfigureAwait(false);
+                    await DiscoveryResendDelay(discoveryResendInterval, cancellationToken).ConfigureAwait(false);
                 }
 
                 foreach (var target in targets)

@@ -142,6 +142,58 @@ public sealed class WizDeviceRelocatorTests : IDisposable
     }
 
     [Fact]
+    public async Task ARefusedMove_IsUsedByLaterEventsUntilTheRecordIsEdited()
+    {
+        var device = SavedDevice("192.168.1.20");
+        var other = device with { Id = Guid.NewGuid(), IpAddress = "192.168.1.45", MacAddress = null };
+        store.Save(new ActionsConfig { Devices = [device, other] });
+        answering.Add(new WizDiscoveredDevice("192.168.1.45", "ESP25_SHRGB_01", Mac));
+        var relocator = Relocator();
+
+        await relocator.RelocateAsync(device, CancellationToken.None);
+        var nextEvent = new WizActionContext(new WizClient(), store.Load().Devices, relocator);
+
+        Assert.Equal("192.168.1.45", nextEvent.ResolveDevice(device.Id)?.IpAddress);
+        var edited = device with { IpAddress = "192.168.1.60" };
+        Assert.Equal(edited, relocator.Current(edited));
+    }
+
+    [Fact]
+    public async Task AnUnsavedMove_IsSavedOnceTheAddressIsFree()
+    {
+        var device = SavedDevice("192.168.1.20");
+        var other = device with { Id = Guid.NewGuid(), IpAddress = "192.168.1.45", MacAddress = null };
+        store.Save(new ActionsConfig { Devices = [device, other] });
+        answering.Add(new WizDiscoveredDevice("192.168.1.45", "ESP25_SHRGB_01", Mac));
+        var relocator = Relocator();
+        await relocator.RelocateAsync(device, CancellationToken.None);
+
+        // The stale entry is removed, then the device moves again.
+        store.Save(new ActionsConfig { Devices = [device] });
+        answering[0] = new WizDiscoveredDevice("192.168.1.46", "ESP25_SHRGB_01", Mac);
+        await relocator.RelocateAsync(relocator.Current(device), CancellationToken.None);
+
+        Assert.Equal("192.168.1.46", Assert.Single(store.Load().Devices).IpAddress);
+    }
+
+    [Fact]
+    public async Task ADeviceBackAtItsSavedAddress_ForgetsTheUnsavedOne()
+    {
+        var device = SavedDevice("192.168.1.20");
+        var other = device with { Id = Guid.NewGuid(), IpAddress = "192.168.1.45", MacAddress = null };
+        store.Save(new ActionsConfig { Devices = [device, other] });
+        answering.Add(new WizDiscoveredDevice("192.168.1.45", "ESP25_SHRGB_01", Mac));
+        var relocator = Relocator();
+        await relocator.RelocateAsync(device, CancellationToken.None);
+
+        answering[0] = new WizDiscoveredDevice("192.168.1.20", "ESP25_SHRGB_01", Mac);
+        var back = await relocator.RelocateAsync(relocator.Current(device), CancellationToken.None);
+
+        Assert.Equal("192.168.1.20", back?.IpAddress);
+        Assert.Equal(device, relocator.Current(device));
+    }
+
+    [Fact]
     public async Task AMove_IsReportedWithTheOldAndNewAddress()
     {
         var device = SavedDevice("192.168.1.20");
