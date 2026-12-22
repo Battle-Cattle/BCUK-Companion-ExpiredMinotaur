@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using BCUKCompanion.ExpiredMinotaur.Treadmill.Ble;
 
 namespace BCUKCompanion.ExpiredMinotaur.Treadmill;
@@ -132,6 +133,9 @@ public sealed class TreadmillClient : IDisposable
         {
             await DisconnectAsync().ConfigureAwait(false);
             saved = memory.Forget();
+
+            // Again: a user's connect admitted just before the guard went up may have cleared it.
+            forgotten = true;
         }
         finally
         {
@@ -261,6 +265,7 @@ public sealed class TreadmillClient : IDisposable
         // Only a user's connect writes the flag: a read-and-write here could undo a concurrent Forget.
         if (userAsked)
         {
+            UserConnectAdmitted?.Invoke();
             forgotten = false;
         }
 
@@ -363,8 +368,22 @@ public sealed class TreadmillClient : IDisposable
     /// <summary>Test hook: runs after a disconnect has cancelled the connects and before it waits for the lock.</summary>
     internal Action? BeforeDisconnectWaits { get; set; }
 
+    /// <summary>Test hook: runs once a user's connect has been admitted, before it lifts Forget's hold.</summary>
+    internal Action? UserConnectAdmitted { get; set; }
+
     /// <summary>Cancels any connect under way or waiting, so it releases the lock instead of going on.</summary>
-    private void CancelConnects() => Interlocked.Exchange(ref teardown, new CancellationTokenSource()).Cancel();
+    private void CancelConnects()
+    {
+        try
+        {
+            Interlocked.Exchange(ref teardown, new CancellationTokenSource()).Cancel();
+        }
+        catch (AggregateException ex)
+        {
+            // A cancelled connect failed while stopping (the radio can). The disconnect must still go ahead.
+            Debug.WriteLine($"Cancelling a treadmill connect failed: {ex.InnerException?.Message}");
+        }
+    }
 
     /// <summary>
     /// Tears down the connection (see <see cref="DisconnectAsync()"/>) and reports

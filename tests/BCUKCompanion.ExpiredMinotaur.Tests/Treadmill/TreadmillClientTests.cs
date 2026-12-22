@@ -738,4 +738,36 @@ public sealed class TreadmillClientTests : IDisposable
             Directory.Delete(directory, recursive: true);
         }
     }
+
+    [Fact]
+    public async Task ForgetTreadmillAsync_HoldsEvenIfAUsersConnectWasJustAdmitted()
+    {
+        var treadmill = new FakeTreadmill();
+        using var racing = treadmill.Client;
+        Task? forgetting = null;
+        racing.UserConnectAdmitted = () => forgetting = racing.ForgetTreadmillAsync();
+
+        Assert.False(await racing.ConnectAsync(found => Task.FromResult<FitnessMachine?>(found[0])));
+        await forgetting!;
+
+        // An unattended connect stays refused.
+        Assert.False(await racing.ConnectAsync());
+        Assert.False(racing.IsConnected);
+    }
+
+    [Fact]
+    public async Task DisconnectAsync_StillDisconnectsWhenStoppingTheScanThrows()
+    {
+        watcher.OnStart.Clear();
+        var connecting = client.ConnectAsync();
+        watcher.StopThrows = new InvalidOperationException("radio off");
+
+        await client.DisconnectAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(await connecting);
+
+        // Not left refusing connects.
+        watcher.StopThrows = null;
+        watcher.OnStart.Add(new BleAdvertisement(Address, [FtmsConstants.FitnessMachineService]));
+        Assert.True(await client.ConnectAsync());
+    }
 }
