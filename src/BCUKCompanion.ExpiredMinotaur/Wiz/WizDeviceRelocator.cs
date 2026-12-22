@@ -58,7 +58,7 @@ public sealed class WizDeviceRelocator
         var moved = device with { IpAddress = address };
         if (Save(device, moved))
         {
-            // Not raised when the saved record was rebound meanwhile: an open window must not adopt (and save) this move.
+            // Not raised when the move was refused: an open window must not adopt (and save) this move.
             Relocated?.Invoke(this, new WizDeviceRelocated(device.Id, device.IpAddress, address));
         }
 
@@ -85,34 +85,40 @@ public sealed class WizDeviceRelocator
     /// <summary>
     /// Saves <paramref name="moved"/>'s new address, best-effort: the action uses it either way. Only
     /// writes if the saved record still has the address and MAC that were searched for, so an edit
-    /// saved while the search ran is never overwritten.
+    /// saved while the search ran is never overwritten, and no other record has the new address.
     /// </summary>
     /// <param name="searched">The device as it was when the search started.</param>
     /// <param name="moved">The device at its new address.</param>
-    /// <returns>False when the saved record had been rebound to another address or MAC meanwhile (nothing written); otherwise true, even if the write failed.</returns>
+    /// <returns>False when the move was refused (nothing written); otherwise true, even if the write failed.</returns>
     private bool Save(WizDevice searched, WizDevice moved)
     {
+        var allowed = true;
         try
         {
-            var config = store.Load();
-            var index = config.Devices.FindIndex(d => d.Id == moved.Id);
-            if (index >= 0 && !StillBoundTo(config.Devices[index], searched))
+            store.Update(config =>
             {
-                return false;
-            }
+                var index = config.Devices.FindIndex(d => d.Id == moved.Id);
+                if (index < 0)
+                {
+                    return false;
+                }
 
-            if (index >= 0)
-            {
-                config.Devices[index] = config.Devices[index] with { IpAddress = moved.IpAddress };
-                store.Save(config);
-            }
+                allowed = StillBoundTo(config.Devices[index], searched)
+                    && !WizDeviceList.IsDuplicateIp(config.Devices, moved.IpAddress, exceptId: moved.Id);
+                if (allowed)
+                {
+                    config.Devices[index] = config.Devices[index] with { IpAddress = moved.IpAddress };
+                }
+
+                return allowed;
+            });
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Debug.WriteLine($"Couldn't save Wiz device '{moved.Name}' at its new address {moved.IpAddress}: {ex.Message}");
         }
 
-        return true;
+        return allowed;
     }
 
     /// <summary>Whether a saved record still has the address and MAC a search was made for.</summary>
