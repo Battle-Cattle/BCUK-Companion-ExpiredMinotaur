@@ -81,7 +81,12 @@ internal sealed class TreadmillConnectionSetup
 
             // A Disconnect by now mustn't leave a new treadmill to be preferred next time.
             cancellationToken.ThrowIfCancellationRequested();
-            memory.Remember(machine.Address);
+            // Only a user's connect picks a treadmill: a launch reconnect with none saved may have found any lone one.
+            if (choose is not null || memory.Address is not null)
+            {
+                memory.Remember(machine.Address);
+            }
+
             ConnectedName = machine.Name;
             return controlPointService;
         }

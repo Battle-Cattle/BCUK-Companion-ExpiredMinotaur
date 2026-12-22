@@ -335,6 +335,7 @@ public sealed class TreadmillClient : IDisposable
         }
         finally
         {
+            var attempted = IsConnecting;
             IsConnecting = false;
 
             // Dispose() ran concurrently at some point during this call — its bounded wait for
@@ -346,10 +347,10 @@ public sealed class TreadmillClient : IDisposable
             // handing back a live connection whose owner already tried to dispose it.
             FinishDeferredDisposalIfPending();
 
-            if (Volatile.Read(ref disposed) == 0 && !IsConnected && devices.Current.IsConnected)
+            if (Volatile.Read(ref disposed) == 0 && attempted && !IsConnected)
             {
-                // Setup failed or was cancelled (see TreadmillConnectionSetup) *after*
-                // device.ConnectAsync had already established a live BLE connection — without
+                // Setup failed or was cancelled (see TreadmillConnectionSetup), perhaps after
+                // device.ConnectAsync had connected, even if the link has since gone — without
                 // this, that connection and its GATT subscriptions would be left dangling while
                 // this class reports itself disconnected. Swap in a fresh device (same pattern
                 // DisconnectAsync uses) rather than disposing it in place, since a disposed
@@ -513,7 +514,12 @@ public sealed class TreadmillClient : IDisposable
             }
             else
             {
-                unconfirmedWriteDevice = result.TimedOut ? devices.Current : null;
+                // Only ever set: a nudge queued behind the unanswered one fails too, and mustn't clear it.
+                if (result.TimedOut)
+                {
+                    unconfirmedWriteDevice = devices.Current;
+                }
+
                 RaiseStatus(result.TimedOut ? SpeedUnknown : $"Nudge failed: {result}");
             }
 

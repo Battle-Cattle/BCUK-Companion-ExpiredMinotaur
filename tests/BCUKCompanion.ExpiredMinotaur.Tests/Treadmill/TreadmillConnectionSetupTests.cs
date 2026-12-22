@@ -44,7 +44,7 @@ public sealed class TreadmillConnectionSetupTests
     [Fact]
     public async Task RunAsync_RemembersTheMachineItConnectedTo()
     {
-        Assert.NotNull(await setup.RunAsync(device, CancellationToken.None));
+        Assert.NotNull(await setup.RunAsync(device, CancellationToken.None, found => Task.FromResult<FitnessMachine?>(found[0])));
 
         Assert.Equal(1UL, memory.Address);
     }

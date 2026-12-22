@@ -57,7 +57,7 @@ public sealed class TreadmillClientTests : IDisposable
     [Fact]
     public async Task ForgetTreadmillAsync_DisconnectsAndForgets()
     {
-        await ConnectAsync();
+        Assert.True(await client.ConnectAsync(found => Task.FromResult<FitnessMachine?>(found[0])));
         Assert.True(client.HasRememberedTreadmill);
         var changes = new List<TreadmillConnectionChange>();
         client.ConnectionChanged += (_, e) => changes.Add(e.Change);
@@ -591,9 +591,15 @@ public sealed class TreadmillClientTests : IDisposable
         var answer = new TaskCompletionSource<FitnessMachine?>();
         var scanner = new FitnessMachineScanner(() => watcher, time, TimeSpan.FromSeconds(3));
         using var waiting = new TreadmillClient(scanner, () => new FakeTreadmillDevice(), time);
-        var connecting = waiting.ConnectAsync(_ => answer.Task);
+        var asked = new TaskCompletionSource();
+        var connecting = waiting.ConnectAsync(_ =>
+        {
+            asked.SetResult();
+            return answer.Task;
+        });
         var queued = waiting.ConnectAsync();
         time.Advance(TimeSpan.FromSeconds(3));
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         await waiting.DisconnectAsync().WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -862,5 +868,51 @@ public sealed class TreadmillClientTests : IDisposable
         await disconnecting;
 
         Assert.Contains("may or may not have changed", statuses.Last());
+    }
+
+    [Fact]
+    public async Task ATimedOutNudge_StillWarnsAfterAQueuedNudgeAlsoFails()
+    {
+        await ConnectAsync();
+        var silent = Device;
+        var write = new TaskCompletionSource<ControlPointWriteResult>();
+        silent.HeldWrite = write;
+        var first = client.NudgeSpeedAsync(0.5);
+        var second = client.NudgeSpeedAsync(0.5);
+        var disconnecting = client.DisconnectAsync();
+
+        // The second nudge finds the link already dropped, and isn't a timeout.
+        silent.HeldWrite = null;
+        silent.Answer(() => new ControlPointWriteResult(FtmsConstants.Opcode.SetTargetSpeed, false, false, null));
+        write.SetResult(new ControlPointWriteResult(FtmsConstants.Opcode.SetTargetSpeed, false, false, null) { TimedOut = true });
+        await first;
+        await second;
+        await disconnecting;
+
+        Assert.Contains("may or may not have changed", statuses.Last());
+    }
+
+    [Fact]
+    public async Task AFailedConnect_ReleasesItsDeviceEvenIfTheLinkIsAlreadyGone()
+    {
+        var failing = Device;
+        failing.ConnectSucceeds = false;
+
+        Assert.False(await client.ConnectAsync());
+
+        Assert.True(failing.Disposed);
+    }
+
+    [Fact]
+    public async Task AnUnattendedConnect_SavesNoNewTreadmill()
+    {
+        Assert.True(await client.ConnectAsync());
+
+        Assert.False(client.HasRememberedTreadmill);
+
+        // The user's own connect does.
+        await client.DisconnectAsync();
+        Assert.True(await client.ConnectAsync(found => Task.FromResult<FitnessMachine?>(found[0])));
+        Assert.True(client.HasRememberedTreadmill);
     }
 }

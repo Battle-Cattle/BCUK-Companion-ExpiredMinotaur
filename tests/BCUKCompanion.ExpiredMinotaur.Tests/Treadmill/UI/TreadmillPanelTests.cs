@@ -94,10 +94,17 @@ public sealed class TreadmillPanelTests
             };
 
             WpfTest.Click(panel, "Connect Treadmill");
+            // Hold the UI thread until the request to show the chooser is queued behind the Disconnect.
+            using var queued = new ManualResetEventSlim();
+            panel.Dispatcher.Hooks.OperationPosted += (_, _) =>
+            {
+                if (!panel.Dispatcher.CheckAccess())
+                {
+                    queued.Set();
+                }
+            };
             time.Advance(TimeSpan.FromSeconds(3));
-
-            // Hold the UI thread so the request to show the chooser queues behind the Disconnect.
-            Thread.Sleep(500);
+            Assert.True(queued.Wait(TimeSpan.FromSeconds(5)));
             WpfTest.Click(panel, "Disconnect Treadmill");
 
             await WpfTest.WaitUntil(() => WpfTest.Button(panel, "Connect Treadmill").IsEnabled);
