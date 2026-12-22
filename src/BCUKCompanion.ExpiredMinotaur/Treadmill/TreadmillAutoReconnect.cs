@@ -49,7 +49,7 @@ public sealed class TreadmillAutoReconnect : IDisposable
 
     /// <summary>Follows <paramref name="client"/>'s connection changes.</summary>
     /// <param name="client">The treadmill client to keep connected.</param>
-    public void Attach(TreadmillClient client) => client.ConnectionChanged += (_, e) => OnConnectionChanged(e.Change, e.Sequence);
+    public void Attach(TreadmillClient client) => client.ConnectionChanged += (_, e) => OnConnectionChanged(e.Change, e.Sequence, e.SelectionUnsaved);
 
     /// <summary>At launch, starts reconnecting at once if the treadmill was connected last time.</summary>
     public void StartAtLaunch()
@@ -67,7 +67,8 @@ public sealed class TreadmillAutoReconnect : IDisposable
     /// </summary>
     /// <param name="change">How the connection changed.</param>
     /// <param name="sequence">The change's <see cref="TreadmillConnectionChanged.Sequence"/>.</param>
-    internal void OnConnectionChanged(TreadmillConnectionChange change, long sequence)
+    /// <param name="selectionUnsaved">The change's <see cref="TreadmillConnectionChanged.SelectionUnsaved"/>.</param>
+    internal void OnConnectionChanged(TreadmillConnectionChange change, long sequence, bool selectionUnsaved = false)
     {
         lock (gate)
         {
@@ -77,19 +78,21 @@ public sealed class TreadmillAutoReconnect : IDisposable
             }
 
             lastSequence = sequence;
-            Apply(change);
+            Apply(change, selectionUnsaved);
         }
     }
 
     /// <summary>Remembers the change, and starts or stops reconnecting.</summary>
     /// <param name="change">How the connection changed.</param>
-    private void Apply(TreadmillConnectionChange change)
+    /// <param name="selectionUnsaved">Whether the connected treadmill couldn't be saved.</param>
+    private void Apply(TreadmillConnectionChange change, bool selectionUnsaved)
     {
         switch (change)
         {
             case TreadmillConnectionChange.Connected:
                 reconnector.Stop();
-                Remember(true);
+                // A launch reconnect would go by the older saved treadmill, or any lone one.
+                Remember(!selectionUnsaved);
                 break;
             case TreadmillConnectionChange.Disconnected:
                 reconnector.Stop();

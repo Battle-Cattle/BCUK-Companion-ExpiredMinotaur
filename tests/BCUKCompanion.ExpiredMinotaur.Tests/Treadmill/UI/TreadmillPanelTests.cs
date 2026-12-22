@@ -161,4 +161,25 @@ public sealed class TreadmillPanelTests
             Assert.Empty(devices[0].ConnectedAddresses);
         });
     }
+
+    [SkippableFact]
+    public void Disconnect_CancelsAConnectUnderWay()
+    {
+        WindowsOnly.Skip();
+        var treadmill = new FakeTreadmill(() => new FakeTreadmillDevice { RangeReadHangs = true });
+        WpfTest.Run(async () =>
+        {
+            var panel = new TreadmillPanel(treadmill.Client);
+            var disconnect = WpfTest.Button(panel, "Disconnect Treadmill");
+
+            WpfTest.Click(panel, "Connect Treadmill");
+            await WpfTest.WaitUntil(() => disconnect.IsEnabled);
+            WpfTest.Click(disconnect);
+
+            await WpfTest.WaitUntil(() => WpfTest.Texts(panel).Contains("Disconnected."));
+            await WpfTest.WaitUntil(() => WpfTest.Button(panel, "Connect Treadmill").IsEnabled);
+            panel.Detach();
+        });
+        treadmill.Client.Dispose();
+    }
 }

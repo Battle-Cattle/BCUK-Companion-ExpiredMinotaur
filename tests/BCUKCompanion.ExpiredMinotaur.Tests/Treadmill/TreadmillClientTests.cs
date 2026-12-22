@@ -660,4 +660,82 @@ public sealed class TreadmillClientTests : IDisposable
         busy.BeforeDisconnectWaits = null;
         Assert.True(await busy.ConnectAsync());
     }
+
+    [Fact]
+    public async Task ForgetTreadmillAsync_AdmitsNoConnectUntilItHasForgotten()
+    {
+        var treadmill = new FakeTreadmill();
+        using var forgetting = treadmill.Client;
+        Assert.True(await forgetting.ConnectAsync());
+        Task<bool>? fromHandler = null;
+        forgetting.ConnectionChanged += (_, e) =>
+        {
+            if (e.Change == TreadmillConnectionChange.Disconnected)
+            {
+                fromHandler = forgetting.ConnectAsync(found => Task.FromResult<FitnessMachine?>(found[0]));
+            }
+        };
+
+        await forgetting.ForgetTreadmillAsync();
+
+        Assert.False(await fromHandler!);
+        Assert.False(forgetting.IsConnected);
+        Assert.False(forgetting.HasRememberedTreadmill);
+    }
+
+    [Fact]
+    public async Task IsConnecting_CoversTheConnect()
+    {
+        var treadmill = new FakeTreadmill(() => new FakeTreadmillDevice { RangeReadHangs = true });
+        using var slow = treadmill.Client;
+        var connecting = slow.ConnectAsync();
+        Assert.True(slow.IsConnecting);
+
+        await slow.DisconnectAsync();
+
+        Assert.False(await connecting);
+        Assert.False(slow.IsConnecting);
+    }
+
+    [Fact]
+    public async Task NudgeSpeedAsync_SaysTheOutcomeIsUnknownWhenItTimesOut()
+    {
+        var treadmill = new FakeTreadmill();
+        using var silent = treadmill.Client;
+        var statuses = new List<string>();
+        silent.StatusChanged += (_, status) => statuses.Add(status);
+        Assert.True(await silent.ConnectAsync());
+        treadmill.Devices[0].Answer(() => new ControlPointWriteResult(FtmsConstants.Opcode.SetTargetSpeed, false, false, null) { TimedOut = true });
+
+        Assert.False(await silent.NudgeSpeedAsync(0.5));
+
+        Assert.Contains("may or may not have changed", statuses[^1]);
+    }
+
+    [Fact]
+    public async Task AutoReconnect_IsNotArmedWhenTheTreadmillCouldntBeSaved()
+    {
+        var directory = Directory.CreateTempSubdirectory().FullName;
+        var marker = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+        try
+        {
+            // A directory where the address file should be can't be written.
+            using var unsaved = new TreadmillClient(
+                new FitnessMachineScanner(() => watcher, time),
+                () => new FakeTreadmillDevice { SpeedWhileReadingRange = 3.0 },
+                time,
+                new TreadmillDeviceMemory(directory));
+            using var auto = TreadmillAutoReconnect.Create(unsaved, marker, time);
+            File.WriteAllText(marker, "connected");
+
+            Assert.True(await unsaved.ConnectAsync(found => Task.FromResult<FitnessMachine?>(found[0])));
+
+            Assert.False(auto.WasConnected);
+        }
+        finally
+        {
+            File.Delete(marker);
+            Directory.Delete(directory, recursive: true);
+        }
+    }
 }

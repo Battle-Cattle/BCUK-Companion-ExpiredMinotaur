@@ -105,11 +105,11 @@ public sealed class TreadmillPanel : StackPanel
         RefreshConnectionButtons();
     }
 
-    /// <summary>Enables Connect or Disconnect to match the connection, or neither while one is in flight.</summary>
+    /// <summary>Enables Connect or Disconnect to match the connection; while connecting, only Disconnect, which cancels it.</summary>
     private void RefreshConnectionButtons()
     {
         (connectButton.IsEnabled, disconnectButton.IsEnabled) =
-            TreadmillPanelState.ConnectionButtons(operationInProgress, treadmillClient.IsConnected);
+            TreadmillPanelState.ConnectionButtons(operationInProgress, treadmillClient.IsConnected, treadmillClient.IsConnecting);
         forgetButton.IsEnabled = !operationInProgress && treadmillClient.HasRememberedTreadmill;
     }
 
@@ -123,7 +123,11 @@ public sealed class TreadmillPanel : StackPanel
         RefreshConnectionButtons();
         try
         {
-            await operation().ConfigureAwait(true);
+            var running = operation();
+
+            // A connect has started by now, which lets Disconnect cancel it.
+            RefreshConnectionButtons();
+            await running.ConfigureAwait(true);
         }
         catch (Exception ex)
         {

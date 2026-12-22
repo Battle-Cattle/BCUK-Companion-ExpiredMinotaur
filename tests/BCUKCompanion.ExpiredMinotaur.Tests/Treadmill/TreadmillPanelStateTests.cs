@@ -21,4 +21,11 @@ public sealed class TreadmillPanelStateTests
     {
         Assert.Equal((connectEnabled, disconnectEnabled), TreadmillPanelState.ConnectionButtons(inProgress, connected));
     }
+
+    [Fact]
+    public void ConnectionButtons_OfferOnlyDisconnectWhileConnecting()
+    {
+        Assert.Equal((false, true), TreadmillPanelState.ConnectionButtons(true, false, isConnecting: true));
+        Assert.Equal((false, true), TreadmillPanelState.ConnectionButtons(false, false, isConnecting: true));
+    }
 }

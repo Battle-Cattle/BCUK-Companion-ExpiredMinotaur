@@ -70,6 +70,9 @@ public sealed class TreadmillClient : IDisposable
     /// <summary>Whether a treadmill is connected and accepting commands.</summary>
     public bool IsConnected { get; private set; }
 
+    /// <summary>Whether a connect is under way, which <see cref="DisconnectAsync()"/> would cancel.</summary>
+    public bool IsConnecting { get; private set; }
+
     /// <summary>The lowest target speed, in km/h: the device's own once connected, a default before.</summary>
     public double MinSpeedKmh => speed.Range.MinKmh;
 
@@ -120,8 +123,22 @@ public sealed class TreadmillClient : IDisposable
     public async Task ForgetTreadmillAsync()
     {
         forgotten = true;
-        await DisconnectAsync().ConfigureAwait(false);
-        RaiseStatus(memory.Forget()
+        bool saved;
+
+        // Admission stays closed until the memory has changed too, so a connect made from a
+        // ConnectionChanged handler can't remember a treadmill that is then erased.
+        Interlocked.Increment(ref disconnecting);
+        try
+        {
+            await DisconnectAsync().ConfigureAwait(false);
+            saved = memory.Forget();
+        }
+        finally
+        {
+            Interlocked.Decrement(ref disconnecting);
+        }
+
+        RaiseStatus(saved
             ? "Treadmill forgotten. Click Connect Treadmill to find one."
             : "Disconnected, but the treadmill couldn't be forgotten. Try Forget Treadmill again.");
     }
@@ -213,7 +230,7 @@ public sealed class TreadmillClient : IDisposable
         }
 
         // Raised after the lock is released, so a handler can call back into this client.
-        ConnectionChanged?.Invoke(this, new TreadmillConnectionChanged(TreadmillConnectionChange.Connected, sequence));
+        ConnectionChanged?.Invoke(this, new TreadmillConnectionChanged(TreadmillConnectionChange.Connected, sequence, memory.SaveFailed));
         return true;
     }
 
@@ -241,7 +258,12 @@ public sealed class TreadmillClient : IDisposable
             return false;
         }
 
-        forgotten &= !userAsked;
+        // Only a user's connect writes the flag: a read-and-write here could undo a concurrent Forget.
+        if (userAsked)
+        {
+            forgotten = false;
+        }
+
         return !forgotten;
     }
 
@@ -264,6 +286,7 @@ public sealed class TreadmillClient : IDisposable
                 return null;
             }
 
+            IsConnecting = true;
             var service = await setup.RunAsync(devices.Current, cancellationToken, choose).ConfigureAwait(false);
             if (service is null)
             {
@@ -296,6 +319,8 @@ public sealed class TreadmillClient : IDisposable
         }
         finally
         {
+            IsConnecting = false;
+
             // Dispose() ran concurrently at some point during this call — its bounded wait for
             // writeLock timed out because we were still scanning/connecting/reading setup
             // state (or it raced the IsConnected publish above), so it deliberately left
@@ -446,7 +471,9 @@ public sealed class TreadmillClient : IDisposable
             }
             else
             {
-                RaiseStatus($"Nudge failed: {result}");
+                RaiseStatus(result.TimedOut
+                    ? "The treadmill didn't answer in time, so the speed may or may not have changed. Check the belt."
+                    : $"Nudge failed: {result}");
             }
 
             return result.Accepted;
@@ -586,4 +613,5 @@ public enum TreadmillConnectionChange
 /// <summary>A change to a <see cref="TreadmillClient"/>'s connection.</summary>
 /// <param name="Change">How the connection changed.</param>
 /// <param name="Sequence">Increases with each change, in the order the changes happened; a handler can ignore one lower than the last it saw.</param>
-public readonly record struct TreadmillConnectionChanged(TreadmillConnectionChange Change, long Sequence);
+/// <param name="SelectionUnsaved">On a connect, whether which treadmill this is couldn't be saved for the next launch.</param>
+public readonly record struct TreadmillConnectionChanged(TreadmillConnectionChange Change, long Sequence, bool SelectionUnsaved = false);
