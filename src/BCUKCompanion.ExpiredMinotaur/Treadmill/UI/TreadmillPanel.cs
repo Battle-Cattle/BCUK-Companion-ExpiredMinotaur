@@ -89,7 +89,8 @@ public sealed class TreadmillPanel : StackPanel
     private Task<FitnessMachine?> ChooseAsync(IReadOnlyList<FitnessMachine> machines) =>
         Dispatcher.InvokeAsync(() =>
         {
-            if (detached)
+            // A Disconnect can cancel the connect while this is still waiting for the UI thread.
+            if (detached || treadmillClient.IsConnectCancelled)
             {
                 return null;
             }

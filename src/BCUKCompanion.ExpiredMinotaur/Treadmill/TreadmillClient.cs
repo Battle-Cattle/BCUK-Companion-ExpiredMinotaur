@@ -10,6 +10,9 @@ namespace BCUKCompanion.ExpiredMinotaur.Treadmill;
 /// </summary>
 public sealed class TreadmillClient : IDisposable
 {
+    /// <summary>The status for a speed write the treadmill never answered.</summary>
+    private const string SpeedUnknown = "The treadmill didn't answer in time, so the speed may or may not have changed. Check the belt.";
+
     private static readonly TimeSpan FollowInterval = TimeSpan.FromSeconds(2);
 
     // Guards every Control Point write (Nudge), the target/follower state the follow tick and
@@ -70,6 +73,12 @@ public sealed class TreadmillClient : IDisposable
 
     /// <summary>Whether a treadmill is connected and accepting commands.</summary>
     public bool IsConnected { get; private set; }
+
+    // The token of the connect that last took the lock.
+    private CancellationToken connectingToken;
+
+    // The device whose speed write went unanswered, so that its drop can still say so.
+    private ITreadmillDevice? unconfirmedWriteDevice;
 
     /// <summary>Whether a connect is under way, which <see cref="DisconnectAsync()"/> would cancel.</summary>
     public bool IsConnecting { get; private set; }
@@ -218,7 +227,7 @@ public sealed class TreadmillClient : IDisposable
     {
         var torn = teardown.Token;
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, torn);
-        long? connected;
+        TreadmillConnectionChanged? connected;
         try
         {
             connected = await ConnectUnderLockAsync(choose, cancel.Token).ConfigureAwait(false);
@@ -228,13 +237,14 @@ public sealed class TreadmillClient : IDisposable
             return false;
         }
 
-        if (connected is not { } sequence)
+        if (connected is not { } change)
         {
             return false;
         }
 
         // Raised after the lock is released, so a handler can call back into this client.
-        ConnectionChanged?.Invoke(this, new TreadmillConnectionChanged(TreadmillConnectionChange.Connected, sequence, memory.SaveFailed));
+        BeforeConnectionPublished?.Invoke();
+        ConnectionChanged?.Invoke(this, change);
         return true;
     }
 
@@ -275,8 +285,8 @@ public sealed class TreadmillClient : IDisposable
     /// <summary>Does <see cref="ConnectAsync(CancellationToken)"/>'s work while holding the client's lock.</summary>
     /// <param name="choose">Asks the user which machine to use, or null.</param>
     /// <param name="cancellationToken">Cancels the scan and the wait for the first speed reading.</param>
-    /// <returns>A task whose result is the connection change's sequence number once connected; null if already connected, nothing was found, or it failed.</returns>
-    private async Task<long?> ConnectUnderLockAsync(
+    /// <returns>A task whose result is the change to report once connected; null if already connected, nothing was found, or it failed.</returns>
+    private async Task<TreadmillConnectionChanged?> ConnectUnderLockAsync(
         Func<IReadOnlyList<FitnessMachine>, Task<FitnessMachine?>>? choose, CancellationToken cancellationToken)
     {
         // Held for the entire method — see the writeLock field comment — so a concurrent
@@ -292,6 +302,7 @@ public sealed class TreadmillClient : IDisposable
             }
 
             IsConnecting = true;
+            connectingToken = cancellationToken;
             var service = await setup.RunAsync(devices.Current, cancellationToken, choose).ConfigureAwait(false);
             if (service is null)
             {
@@ -320,7 +331,7 @@ public sealed class TreadmillClient : IDisposable
                 : devices.Current.LastConnectWarnings;
             var connected = setup.ConnectedName.Length > 0 ? $"Connected to {setup.ConnectedName}." : "Connected.";
             RaiseStatus(warnings.Count > 0 ? $"{connected} WARNING: {string.Join(" | ", warnings)}" : connected);
-            return connectedSequence;
+            return new TreadmillConnectionChanged(TreadmillConnectionChange.Connected, connectedSequence, memory.SaveFailed);
         }
         finally
         {
@@ -367,6 +378,12 @@ public sealed class TreadmillClient : IDisposable
 
     /// <summary>Test hook: runs after a disconnect has cancelled the connects and before it waits for the lock.</summary>
     internal Action? BeforeDisconnectWaits { get; set; }
+
+    /// <summary>Whether the connect under way, or else the last one, has been cancelled.</summary>
+    internal bool IsConnectCancelled => connectingToken.IsCancellationRequested;
+
+    /// <summary>Test hook: runs after a connect has released the lock and before it raises <see cref="ConnectionChanged"/>.</summary>
+    internal Action? BeforeConnectionPublished { get; set; }
 
     /// <summary>Test hook: runs once a user's connect has been admitted, before it lifts Forget's hold.</summary>
     internal Action? UserConnectAdmitted { get; set; }
@@ -435,7 +452,7 @@ public sealed class TreadmillClient : IDisposable
             writeLock.Release();
         }
 
-        RaiseStatus(status);
+        RaiseStatus(onlyDevice is not null && ReferenceEquals(onlyDevice, unconfirmedWriteDevice) ? $"Disconnected. {SpeedUnknown}" : status);
         ConnectionChanged?.Invoke(this, change);
     }
 
@@ -490,9 +507,8 @@ public sealed class TreadmillClient : IDisposable
             }
             else
             {
-                RaiseStatus(result.TimedOut
-                    ? "The treadmill didn't answer in time, so the speed may or may not have changed. Check the belt."
-                    : $"Nudge failed: {result}");
+                unconfirmedWriteDevice = result.TimedOut ? devices.Current : null;
+                RaiseStatus(result.TimedOut ? SpeedUnknown : $"Nudge failed: {result}");
             }
 
             return result.Accepted;

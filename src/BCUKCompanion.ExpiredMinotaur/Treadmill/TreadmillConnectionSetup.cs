@@ -79,6 +79,8 @@ internal sealed class TreadmillConnectionSetup
                 return null;
             }
 
+            // A Disconnect by now mustn't leave a new treadmill to be preferred next time.
+            cancellationToken.ThrowIfCancellationRequested();
             memory.Remember(machine.Address);
             ConnectedName = machine.Name;
             return controlPointService;

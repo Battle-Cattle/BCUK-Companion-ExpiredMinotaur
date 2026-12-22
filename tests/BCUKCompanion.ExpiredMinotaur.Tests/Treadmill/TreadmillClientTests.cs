@@ -770,4 +770,81 @@ public sealed class TreadmillClientTests : IDisposable
         watcher.OnStart.Add(new BleAdvertisement(Address, [FtmsConstants.FitnessMachineService]));
         Assert.True(await client.ConnectAsync());
     }
+
+    [Fact]
+    public async Task ATimedOutNudge_StillWarnsAfterTheLinkIsDropped()
+    {
+        await ConnectAsync();
+        var dropped = new TaskCompletionSource();
+        client.ConnectionChanged += (_, _) => dropped.TrySetResult();
+        var silent = Device;
+        silent.Answer(() =>
+        {
+            // As FtmsDevice does when a write times out.
+            silent.LoseConnection();
+            return new ControlPointWriteResult(FtmsConstants.Opcode.SetTargetSpeed, false, false, null) { TimedOut = true };
+        });
+
+        Assert.False(await client.NudgeSpeedAsync(0.5));
+        await dropped.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Contains("may or may not have changed", statuses.Last());
+    }
+
+    [Fact]
+    public async Task AConnectionChange_CarriesItsOwnSaveResult()
+    {
+        var path = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            // A directory where the address file should be can't be written.
+            var memory = new TreadmillDeviceMemory(path);
+            using var unsaved = new TreadmillClient(
+                new FitnessMachineScanner(() => watcher, time),
+                () => new FakeTreadmillDevice { SpeedWhileReadingRange = 3.0 },
+                time,
+                memory);
+            var changes = new List<TreadmillConnectionChanged>();
+            unsaved.ConnectionChanged += (_, e) => changes.Add(e);
+
+            // A later save succeeds before the first connect is reported.
+            unsaved.BeforeConnectionPublished = () =>
+            {
+                Directory.Delete(path);
+                memory.Remember(Address);
+            };
+
+            Assert.True(await unsaved.ConnectAsync(found => Task.FromResult<FitnessMachine?>(found[0])));
+
+            Assert.False(memory.SaveFailed);
+            Assert.True(Assert.Single(changes).SelectionUnsaved);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task ADisconnectLateInAConnect_SavesNoTreadmill()
+    {
+        var treadmill = new FakeTreadmill(() => new FakeTreadmillDevice(), time);
+        using var late = treadmill.Client;
+        Task? disconnecting = null;
+
+        // With no speed reading, the last step before saving is a warning about it.
+        late.StatusChanged += (_, status) =>
+        {
+            if (status.Contains("speed", StringComparison.OrdinalIgnoreCase))
+            {
+                disconnecting ??= late.DisconnectAsync();
+            }
+        };
+        var connecting = late.ConnectAsync();
+        time.Advance(TreadmillConnectionSetup.FirstReadingTimeout);
+
+        Assert.False(await connecting.WaitAsync(TimeSpan.FromSeconds(5)));
+        await disconnecting!;
+        Assert.False(late.HasRememberedTreadmill);
+    }
 }

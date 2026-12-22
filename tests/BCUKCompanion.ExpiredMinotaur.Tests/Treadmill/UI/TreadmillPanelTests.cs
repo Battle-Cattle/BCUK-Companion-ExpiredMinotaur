@@ -73,6 +73,40 @@ public sealed class TreadmillPanelTests
         treadmill.Client.Dispose();
     }
 
+    [SkippableFact]
+    public void ADisconnectBeforeTheChooserOpens_ShowsNoChooser()
+    {
+        WindowsOnly.Skip();
+        var time = new FakeTimeProvider();
+        var watcher = new FakeAdvertisementWatcher();
+        watcher.OnStart.Add(new BleAdvertisement(1, [FtmsConstants.FitnessMachineService], "Bike"));
+        watcher.OnStart.Add(new BleAdvertisement(2, [FtmsConstants.FitnessMachineService], "Walker"));
+        using var client = new TreadmillClient(
+            new FitnessMachineScanner(() => watcher, time, TimeSpan.FromSeconds(3)), () => new FakeTreadmillDevice(), time);
+        WpfTest.Run(async () =>
+        {
+            var panel = new TreadmillPanel(client);
+            var shown = 0;
+            panel.ShowDialogWindow = _ =>
+            {
+                shown++;
+                return false;
+            };
+
+            WpfTest.Click(panel, "Connect Treadmill");
+            time.Advance(TimeSpan.FromSeconds(3));
+
+            // Hold the UI thread so the request to show the chooser queues behind the Disconnect.
+            Thread.Sleep(500);
+            WpfTest.Click(panel, "Disconnect Treadmill");
+
+            await WpfTest.WaitUntil(() => WpfTest.Button(panel, "Connect Treadmill").IsEnabled);
+            await Task.Delay(100);
+            Assert.Equal(0, shown);
+            panel.Detach();
+        });
+    }
+
     [SkippableTheory]
     [InlineData(true)]
     [InlineData(false)]
