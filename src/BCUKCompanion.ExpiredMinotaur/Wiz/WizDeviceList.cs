@@ -236,17 +236,47 @@ internal static class WizDeviceList
         "Added without a MAC address that another device already has, so it can't be followed to a new address.";
 
     /// <summary>
+    /// Splits discovery's candidates into the groups asked about separately: the same kind of device, then a
+    /// different kind, then any whose MAC address answered for more than one entry (same kind first).
+    /// </summary>
+    /// <param name="candidates">Every candidate from <see cref="WithDiscoveredMacs"/>.</param>
+    /// <returns>The non-empty groups, in the order to ask about them.</returns>
+    public static IReadOnlyList<IReadOnlyList<WizMacCandidate>> PromptGroups(IReadOnlyList<WizMacCandidate> candidates)
+    {
+        var shared = SharedMacs(candidates);
+        return candidates
+            .OrderBy(c => c.IsTypeMismatch)
+            .GroupBy(c => shared.Contains(c.Device.MacAddress) ? 2 : Convert.ToInt32(c.IsTypeMismatch))
+            .OrderBy(g => g.Key)
+            .Select(g => (IReadOnlyList<WizMacCandidate>)g.ToList())
+            .ToList();
+    }
+
+    /// <summary>Whether the confirmation for these candidates should have No preselected.</summary>
+    /// <param name="candidates">The devices asked about together.</param>
+    /// <returns>True when one is a different kind of device, or two report the same MAC address.</returns>
+    public static bool DefaultsToNo(IReadOnlyList<WizMacCandidate> candidates) =>
+        candidates.Any(c => c.IsTypeMismatch) || SharedMacs(candidates).Count > 0;
+
+    /// <summary>The MAC addresses that more than one candidate reports.</summary>
+    /// <param name="candidates">The candidates to compare.</param>
+    /// <returns>Those addresses as the candidates write them, matched ignoring case and separators.</returns>
+    private static HashSet<string?> SharedMacs(IEnumerable<WizMacCandidate> candidates) =>
+        candidates
+            .GroupBy(c => NormalizeMac(c.Device.MacAddress), StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Count() > 1)
+            .SelectMany(g => g.Select(c => c.Device.MacAddress))
+            .ToHashSet();
+
+    /// <summary>
     /// The candidates that can still be stored, checked just before asking about them: the list may have
-    /// gained a binding since discovery, and one MAC address is only offered to one entry.
+    /// gained a binding since discovery.
     /// </summary>
     /// <param name="devices">The window's current device list.</param>
     /// <param name="candidates">The candidates about to be asked about together.</param>
-    /// <returns>Those <see cref="WithConfirmedMac"/> would accept, keeping the first for each MAC address.</returns>
+    /// <returns>Those <see cref="WithConfirmedMac"/> would accept.</returns>
     public static IReadOnlyList<WizMacCandidate> StillOfferable(IList<WizDevice> devices, IEnumerable<WizMacCandidate> candidates) =>
-        candidates
-            .Where(c => WithConfirmedMac(devices, c.Device) is not null)
-            .DistinctBy(c => NormalizeMac(c.Device.MacAddress)?.ToUpperInvariant())
-            .ToList();
+        candidates.Where(c => WithConfirmedMac(devices, c.Device) is not null).ToList();
 
     /// <summary>A device about to be added, with its MAC address dropped if a saved entry already has it.</summary>
     /// <param name="devices">The window's current device list.</param>
@@ -266,13 +296,17 @@ internal static class WizDeviceList
     /// <param name="candidates">The devices that would gain a MAC address, at their saved addresses.</param>
     /// <returns>
     /// A message naming each device with its address and the MAC that answered there (and, where the
-    /// reply is a different kind of device, its module), asking whether they are the same physical devices.
+    /// reply is a different kind of device, its module), asking whether they are the same physical devices,
+    /// and warning when one MAC address answered for several of them.
     /// </returns>
-    public static string ConfirmMacBindingMessage(IEnumerable<WizMacCandidate> candidates) =>
+    public static string ConfirmMacBindingMessage(IReadOnlyList<WizMacCandidate> candidates) =>
         "Discovery found devices answering at the saved addresses of these entries:\n\n"
         + string.Join("\n", candidates.Select(DescribeCandidate))
         + "\n\nSaving the MAC lets actions follow that device if its IP address changes. "
-        + "Only choose Yes if each one is the same physical device as the saved entry.";
+        + "Only choose Yes if each one is the same physical device as the saved entry."
+        + (SharedMacs(candidates).Count > 0
+            ? "\n\nThe same MAC answered for more than one of these entries. Only the first one listed with it gets it."
+            : string.Empty);
 
     /// <summary>One line of <see cref="ConfirmMacBindingMessage"/>.</summary>
     /// <param name="candidate">The device and the reply at its address.</param>

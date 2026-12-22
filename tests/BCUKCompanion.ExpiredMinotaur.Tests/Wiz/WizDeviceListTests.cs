@@ -232,18 +232,38 @@ public sealed class WizDeviceListTests
         Assert.Empty(WizDeviceList.StillOfferable([holder, other], [candidate]));
     }
 
-    [Fact]
-    public void StillOfferable_OffersOneMacToOneEntryOnly()
+    [Theory]
+    [InlineData("ESP25_SHRGB_01")]
+    [InlineData("ESP10_SOCKET_06")]
+    public void PromptGroups_AsksAboutASharedMacTogetherWithNoPreselected(string secondModule)
     {
-        var first = Device("192.168.1.20");
-        var second = Device("192.168.1.30");
-        var candidates = new[]
-        {
-            new WizMacCandidate(0, first with { MacAddress = "a8bb50000099" }, "ESP25_SHRGB_01"),
-            new WizMacCandidate(1, second with { MacAddress = "A8-BB-50-00-00-99" }, "ESP25_SHRGB_01"),
-        };
+        var shared = new WizMacCandidate(0, Device("192.168.1.20") with { MacAddress = "a8bb50000099" }, "ESP25_SHRGB_01");
+        var rival = new WizMacCandidate(1, Device("192.168.1.30") with { MacAddress = "A8BB50000099" }, secondModule);
+        var alone = new WizMacCandidate(2, Device("192.168.1.31") with { MacAddress = "a8bb50000001" }, "ESP25_SHRGB_01");
 
-        Assert.Equal([candidates[0]], WizDeviceList.StillOfferable([first, second], candidates));
+        var groups = WizDeviceList.PromptGroups([rival, alone, shared]);
+
+        Assert.Equal(2, groups.Count);
+        Assert.Equal([alone], groups[0]);
+        Assert.False(WizDeviceList.DefaultsToNo(groups[0]));
+        Assert.Equal(2, groups[1].Count);
+        Assert.False(groups[1][0].IsTypeMismatch);
+        Assert.True(WizDeviceList.DefaultsToNo(groups[1]));
+        Assert.Contains("Only the first one listed", WizDeviceList.ConfirmMacBindingMessage(groups[1]));
+        Assert.DoesNotContain("Only the first one listed", WizDeviceList.ConfirmMacBindingMessage(groups[0]));
+    }
+
+    [Fact]
+    public void PromptGroups_AsksAboutADifferentKindAfterTheSameKind()
+    {
+        var same = new WizMacCandidate(0, Device("192.168.1.20") with { MacAddress = "a8bb50000099" }, "ESP25_SHRGB_01");
+        var other = new WizMacCandidate(1, Device("192.168.1.30") with { MacAddress = "a8bb50000001" }, "ESP10_SOCKET_06");
+
+        var groups = WizDeviceList.PromptGroups([other, same]);
+
+        Assert.Equal([[same], [other]], groups);
+        Assert.True(WizDeviceList.DefaultsToNo(groups[1]));
+        Assert.Empty(WizDeviceList.PromptGroups([]));
     }
 
     [Fact]

@@ -45,7 +45,7 @@ public sealed class WizDevicesTab : DockPanel
             "Confirm devices",
             MessageBoxButton.YesNo,
             MessageBoxImage.Question,
-            candidates.Any(c => c.IsTypeMismatch) ? MessageBoxResult.No : MessageBoxResult.Yes) == MessageBoxResult.Yes;
+            WizDeviceList.DefaultsToNo(candidates) ? MessageBoxResult.No : MessageBoxResult.Yes) == MessageBoxResult.Yes;
 
     /// <summary>Asks whether to go ahead with a change that removes something (true to go ahead); tests replace it.</summary>
     internal Func<string, bool> ConfirmRemoval { get; set; } = question =>
@@ -230,10 +230,7 @@ public sealed class WizDevicesTab : DockPanel
     /// <param name="replies">Every device that answered discovery.</param>
     private void StoreConfirmedMacs(IEnumerable<WizDiscoveredDevice> replies)
     {
-        var groups = WizDeviceList.WithDiscoveredMacs(devices, replies)
-            .GroupBy(c => c.IsTypeMismatch)
-            .OrderBy(g => g.Key);
-        foreach (var group in groups)
+        foreach (var group in WizDeviceList.PromptGroups(WizDeviceList.WithDiscoveredMacs(devices, replies)))
         {
             // Checked per group: storing the first group's addresses can rule out some of the next one's.
             StoreIfConfirmed(WizDeviceList.StillOfferable(devices, group));
