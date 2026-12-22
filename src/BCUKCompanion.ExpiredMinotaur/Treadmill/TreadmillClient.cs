@@ -111,6 +111,10 @@ public sealed class TreadmillClient : IDisposable
     // before waiting for the lock it holds. Never disposed: a connect may still be linking to it.
     private CancellationTokenSource teardown = new();
 
+    // How many requested disconnects haven't torn down yet. No connect is admitted meanwhile, so one
+    // started after the cancel above can't take the lock ahead of the disconnect.
+    private int disconnecting;
+
     /// <summary>Disconnects, stopping any automatic reconnecting, and forgets the treadmill.</summary>
     /// <returns>A task that completes once it's forgotten.</returns>
     public async Task ForgetTreadmillAsync()
@@ -218,10 +222,10 @@ public sealed class TreadmillClient : IDisposable
     /// hold <see cref="ForgetTreadmillAsync"/> puts on unattended ones.
     /// </summary>
     /// <param name="userAsked">Whether the user asked for this connect and can be asked about it.</param>
-    /// <returns>False once disposed, while already connected, or for an unattended connect after Forget.</returns>
+    /// <returns>False once disposed, while a disconnect is under way, while already connected, or for an unattended connect after Forget.</returns>
     private bool MayConnect(bool userAsked)
     {
-        if (Volatile.Read(ref disposed) != 0)
+        if (Volatile.Read(ref disposed) != 0 || Volatile.Read(ref disconnecting) != 0)
         {
             return false;
         }
@@ -325,9 +329,14 @@ public sealed class TreadmillClient : IDisposable
     /// <returns>A task that completes once the connection is torn down and the status reported.</returns>
     public Task DisconnectAsync()
     {
+        Interlocked.Increment(ref disconnecting);
         CancelConnects();
+        BeforeDisconnectWaits?.Invoke();
         return DisconnectAsync(onlyDevice: null, "Disconnected.");
     }
+
+    /// <summary>Test hook: runs after a disconnect has cancelled the connects and before it waits for the lock.</summary>
+    internal Action? BeforeDisconnectWaits { get; set; }
 
     /// <summary>Cancels any connect under way or waiting, so it releases the lock instead of going on.</summary>
     private void CancelConnects() => Interlocked.Exchange(ref teardown, new CancellationTokenSource()).Cancel();
@@ -373,6 +382,11 @@ public sealed class TreadmillClient : IDisposable
         }
         finally
         {
+            if (onlyDevice is null)
+            {
+                Interlocked.Decrement(ref disconnecting);
+            }
+
             FinishDeferredDisposalIfPending();
             writeLock.Release();
         }

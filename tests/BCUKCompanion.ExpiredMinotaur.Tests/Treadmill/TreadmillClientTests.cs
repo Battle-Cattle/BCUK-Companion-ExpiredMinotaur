@@ -642,4 +642,22 @@ public sealed class TreadmillClientTests : IDisposable
         await disconnecting;
         Assert.False(busy.IsConnected);
     }
+
+    [Fact]
+    public async Task ConnectAsync_IsRefusedWhileADisconnectIsUnderWay()
+    {
+        var treadmill = new FakeTreadmill();
+        using var busy = treadmill.Client;
+        Task<bool>? raced = null;
+        busy.BeforeDisconnectWaits = () => raced = busy.ConnectAsync();
+
+        await busy.DisconnectAsync();
+
+        Assert.False(await raced!);
+        Assert.False(busy.IsConnected);
+
+        // Admitted again once the disconnect is done.
+        busy.BeforeDisconnectWaits = null;
+        Assert.True(await busy.ConnectAsync());
+    }
 }
