@@ -96,7 +96,7 @@ public sealed class FitnessMachineScanner
         private void OnReceived(object? sender, BleAdvertisement advertisement)
         {
             var offersService = advertisement.ServiceUuids.Contains(FtmsConstants.FitnessMachineService);
-            var isFirst = false;
+            bool isFirst;
             lock (gate)
             {
                 if (finished)
@@ -104,24 +104,60 @@ public sealed class FitnessMachineScanner
                     return;
                 }
 
-                var name = FitnessMachine.CleanName(advertisement.LocalName);
-                if (name.Length > 0)
-                {
-                    names[advertisement.BluetoothAddress] = name;
-                }
-
-                if (offersService && !machines.Contains(advertisement.BluetoothAddress))
-                {
-                    machines.Add(advertisement.BluetoothAddress);
-                    isFirst = machines.Count == 1;
-                }
+                isFirst = Note(advertisement, offersService);
             }
 
-            if (offersService && (advertisement.BluetoothAddress == preferred || (isFirst && preferred is null && settleWindow == TimeSpan.Zero)))
+            if (offersService)
+            {
+                EndOrSettle(advertisement.BluetoothAddress, isFirst);
+            }
+        }
+
+        /// <summary>Records an advertisement's name, and its sender if it's a new machine. Call under the gate.</summary>
+        /// <param name="advertisement">The advertisement heard.</param>
+        /// <param name="offersService">Whether it lists the Fitness Machine service.</param>
+        /// <returns>True when this is the first machine heard.</returns>
+        private bool Note(BleAdvertisement advertisement, bool offersService)
+        {
+            var name = FitnessMachine.CleanName(advertisement.LocalName);
+            if (name.Length > 0)
+            {
+                names[advertisement.BluetoothAddress] = name;
+            }
+
+            if (!offersService || machines.Contains(advertisement.BluetoothAddress))
+            {
+                return false;
+            }
+
+            machines.Add(advertisement.BluetoothAddress);
+            return machines.Count == 1;
+        }
+
+        /// <summary>
+        /// Ends the scan on hearing the preferred machine; with none preferred, the first machine starts the
+        /// settle window, or ends the scan when there is no window.
+        /// </summary>
+        /// <param name="address">The machine heard.</param>
+        /// <param name="isFirst">Whether it's the first one.</param>
+        private void EndOrSettle(ulong address, bool isFirst)
+        {
+            if (address == preferred)
+            {
+                Finish();
+                return;
+            }
+
+            if (!isFirst || preferred is not null)
+            {
+                return;
+            }
+
+            if (settleWindow == TimeSpan.Zero)
             {
                 Finish();
             }
-            else if (isFirst && preferred is null)
+            else
             {
                 FinishAfter(settleWindow, timers.Token);
             }
