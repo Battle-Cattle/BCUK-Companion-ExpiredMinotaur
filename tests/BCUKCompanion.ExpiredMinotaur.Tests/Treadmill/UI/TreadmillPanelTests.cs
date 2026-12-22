@@ -1,4 +1,5 @@
 using System.Windows.Controls;
+using System.Windows.Threading;
 using BCUKCompanion.ExpiredMinotaur.Treadmill;
 using BCUKCompanion.ExpiredMinotaur.Treadmill.Ble;
 using BCUKCompanion.ExpiredMinotaur.Treadmill.UI;
@@ -96,9 +97,10 @@ public sealed class TreadmillPanelTests
             WpfTest.Click(panel, "Connect Treadmill");
             // Hold the UI thread until the request to show the chooser is queued behind the Disconnect.
             using var queued = new ManualResetEventSlim();
-            panel.Dispatcher.Hooks.OperationPosted += (_, _) =>
+            panel.Dispatcher.Hooks.OperationPosted += (_, e) =>
             {
-                if (!panel.Dispatcher.CheckAccess())
+                // Status lines are posted from other threads too; only the chooser asks for a machine back.
+                if (e.Operation is DispatcherOperation<FitnessMachine?>)
                 {
                     queued.Set();
                 }
