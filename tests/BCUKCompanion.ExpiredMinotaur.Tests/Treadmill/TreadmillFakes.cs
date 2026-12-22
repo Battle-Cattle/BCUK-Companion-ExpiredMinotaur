@@ -27,6 +27,9 @@ internal sealed class FakeTreadmillDevice : ITreadmillDevice
 
     public bool WritesHang { get; set; }
 
+    // Set to hold the next writes until the test completes it.
+    public TaskCompletionSource<ControlPointWriteResult>? HeldWrite { get; set; }
+
     public byte RequestControlResult { get; set; } = FtmsConstants.ResultSuccess;
 
     public List<string> Warnings { get; } = [];
@@ -87,6 +90,11 @@ internal sealed class FakeTreadmillDevice : ITreadmillDevice
     public Task<ControlPointWriteResult> WriteControlPointAndAwaitAsync(byte[] data)
     {
         Writes.Add(data);
+        if (HeldWrite is { } held)
+        {
+            return held.Task;
+        }
+
         if (WritesHang)
         {
             return new TaskCompletionSource<ControlPointWriteResult>().Task;

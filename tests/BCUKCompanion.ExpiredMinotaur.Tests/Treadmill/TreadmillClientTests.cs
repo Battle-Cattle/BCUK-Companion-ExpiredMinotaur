@@ -621,4 +621,25 @@ public sealed class TreadmillClientTests : IDisposable
             File.Delete(file);
         }
     }
+
+    [Fact]
+    public async Task DisconnectAsync_CancelsAConnectStillWaitingItsTurn()
+    {
+        var treadmill = new FakeTreadmill();
+        using var busy = treadmill.Client;
+        Assert.True(await busy.ConnectAsync());
+        var write = new TaskCompletionSource<ControlPointWriteResult>();
+        treadmill.Devices[0].HeldWrite = write;
+        var nudging = busy.NudgeSpeedAsync(0.5);
+
+        // Queued behind the nudge, which Disconnect doesn't cancel.
+        var queued = busy.ConnectAsync();
+        var disconnecting = busy.DisconnectAsync();
+        Assert.False(await queued.WaitAsync(TimeSpan.FromSeconds(5)));
+
+        write.SetResult(new ControlPointWriteResult(FtmsConstants.Opcode.SetTargetSpeed, true, true, FtmsConstants.ResultSuccess));
+        await nudging;
+        await disconnecting;
+        Assert.False(busy.IsConnected);
+    }
 }
