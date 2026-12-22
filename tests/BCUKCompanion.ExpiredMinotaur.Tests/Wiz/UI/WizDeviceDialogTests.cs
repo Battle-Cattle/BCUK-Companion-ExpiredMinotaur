@@ -150,6 +150,9 @@ public sealed class WizDeviceDialogTests
                 await WpfTest.WaitUntil(() => WpfTest.Texts(window).Any(t => t.Contains("no devices answered")));
                 var status = WpfTest.All<TextBlock>(window).Single(t => t.Text.Contains("no devices answered"));
 
+                // The wait can resume before WPF has laid out the new text, leaving the old one-line height.
+                window.UpdateLayout();
+
                 Assert.Equal(TextWrapping.Wrap, status.TextWrapping);
                 Assert.True(status.ActualWidth <= window.ActualWidth, "The status text is wider than the dialog.");
                 Assert.True(status.ActualHeight > status.FontSize * 2, "The long status should wrap onto more than one line.");
