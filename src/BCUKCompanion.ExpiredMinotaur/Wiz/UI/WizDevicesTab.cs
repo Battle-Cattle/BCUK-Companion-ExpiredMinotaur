@@ -228,9 +228,10 @@ public sealed class WizDevicesTab : DockPanel
     /// from the saved entry are asked about separately, so declining them keeps the rest.
     /// </summary>
     /// <param name="replies">Every device that answered discovery.</param>
-    private void StoreConfirmedMacs(IEnumerable<WizDiscoveredDevice> replies)
+    /// <param name="picked">The devices about to be added from the same scan.</param>
+    private void StoreConfirmedMacs(IEnumerable<WizDiscoveredDevice> replies, IReadOnlyList<WizDevice> picked)
     {
-        foreach (var group in WizDeviceList.PromptGroups(WizDeviceList.WithDiscoveredMacs(devices, replies)))
+        foreach (var group in WizDeviceList.PromptGroups(WizDeviceList.WithDiscoveredMacs(devices, replies, picked)))
         {
             // Checked per group: storing the first group's addresses can rule out some of the next one's.
             StoreIfConfirmed(WizDeviceList.StillOfferable(devices, group));
@@ -266,7 +267,7 @@ public sealed class WizDevicesTab : DockPanel
         var dialog = new WizDiscoverDevicesDialog(wizClient, devices.Select(d => d.IpAddress).ToList()) { Owner = Window.GetWindow(this) };
         bool added = ShowDialogWindow(dialog) == true;
 
-        StoreConfirmedMacs(dialog.Replies);
+        StoreConfirmedMacs(dialog.Replies, dialog.AddedDevices);
 
         if (!added)
         {

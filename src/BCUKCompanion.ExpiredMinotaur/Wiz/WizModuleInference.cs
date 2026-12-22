@@ -41,7 +41,7 @@ internal static class WizModuleInference
         var (color, colorTemp, dimming) = InferCapabilities(discovered.ModuleName);
         return new WizDevice(
             id,
-            discovered.ModuleName,
+            WizDeviceList.DisplayName(discovered.ModuleName),
             discovered.IpAddress,
             InferDeviceType(discovered.ModuleName),
             color,

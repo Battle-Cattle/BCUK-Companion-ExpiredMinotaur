@@ -84,6 +84,64 @@ public sealed class WizDeviceRelocatorTests : IDisposable
     }
 
     [Fact]
+    public async Task AMoveOntoAnotherEntrysAddress_IsNotSaved()
+    {
+        var device = SavedDevice("192.168.1.20");
+        var other = device with { Id = Guid.NewGuid(), Name = "Shelf", IpAddress = "192.168.1.45", MacAddress = null };
+        store.Save(new ActionsConfig { Devices = [device, other] });
+        answering.Add(new WizDiscoveredDevice("192.168.1.45", "ESP25_SHRGB_01", Mac));
+        var relocator = Relocator();
+        var reported = 0;
+        relocator.Relocated += (_, _) => reported++;
+
+        var moved = await relocator.RelocateAsync(device, CancellationToken.None);
+
+        Assert.Equal("192.168.1.45", moved?.IpAddress);
+        Assert.Equal([device, other], store.Load().Devices);
+        Assert.Equal(0, reported);
+    }
+
+    [Fact]
+    public void ASaveDuringAnUpdate_WaitsForItAndIsNotOverwritten()
+    {
+        var device = SavedDevice("192.168.1.20");
+        var edited = device with { Name = "Edited" };
+        var saving = new Thread(() => store.Save(new ActionsConfig { Devices = [edited] }));
+
+        store.Update(config =>
+        {
+            saving.Start();
+
+            // Wait until the save is seen blocked, so a thread that merely hasn't run yet can't pass.
+            Assert.True(SpinWait.SpinUntil(
+                () => !saving.IsAlive || saving.ThreadState.HasFlag(ThreadState.WaitSleepJoin), TimeSpan.FromSeconds(5)));
+            Assert.True(saving.IsAlive);
+            config.Devices[0] = device with { IpAddress = "192.168.1.45" };
+            return true;
+        });
+        Assert.True(saving.Join(TimeSpan.FromSeconds(5)));
+
+        Assert.Equal(edited, Assert.Single(store.Load().Devices));
+    }
+
+    [Fact]
+    public void AnUpdateThatDeclines_WritesNothing_AndLaterLoadsDontRepeatIt()
+    {
+        var device = SavedDevice("192.168.1.20");
+        var calls = 0;
+
+        store.Update(config =>
+        {
+            calls++;
+            config.Devices.Clear();
+            return false;
+        });
+
+        Assert.Equal(device, Assert.Single(store.Load().Devices));
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
     public async Task AMove_IsReportedWithTheOldAndNewAddress()
     {
         var device = SavedDevice("192.168.1.20");
@@ -137,9 +195,13 @@ public sealed class WizDeviceRelocatorTests : IDisposable
         var device = new WizDevice(Guid.NewGuid(), "Gone", "192.168.1.20", WizDeviceType.Light, true, true, true, Mac);
         store.Save(new ActionsConfig());
         answering.Add(new WizDiscoveredDevice("192.168.1.45", "ESP25_SHRGB_01", Mac));
+        var relocator = Relocator();
+        var reported = 0;
+        relocator.Relocated += (_, _) => reported++;
 
-        Assert.Equal("192.168.1.45", (await Relocator().RelocateAsync(device, CancellationToken.None))?.IpAddress);
+        Assert.Equal("192.168.1.45", (await relocator.RelocateAsync(device, CancellationToken.None))?.IpAddress);
         Assert.Empty(store.Load().Devices);
+        Assert.Equal(0, reported);
     }
 
     [Fact]

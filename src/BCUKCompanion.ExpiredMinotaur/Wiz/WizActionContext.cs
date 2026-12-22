@@ -27,7 +27,7 @@ public sealed class WizActionContext(WizClient client, IReadOnlyList<WizDevice> 
     /// <summary>Looks for a device that didn't answer at its saved address, by its MAC address.</summary>
     /// <param name="device">The device that didn't answer.</param>
     /// <param name="cancellationToken">Ends the search early.</param>
-    /// <returns>A task whose result is the device at its new (now saved) address, or null when it can't be found or there's no relocator.</returns>
+    /// <returns>A task whose result is the device at its new address (saved unless the relocator refused or failed to), or null when it can't be found or there's no relocator.</returns>
     public async Task<WizDevice?> RelocateAsync(WizDevice device, CancellationToken cancellationToken)
     {
         if (relocator is null || await relocator.RelocateAsync(device, cancellationToken).ConfigureAwait(false) is not { } found)

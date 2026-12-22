@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Net;
+using System.Text;
 
 namespace BCUKCompanion.ExpiredMinotaur.Wiz;
 
@@ -6,7 +8,8 @@ namespace BCUKCompanion.ExpiredMinotaur.Wiz;
 /// <param name="Index">The saved entry's position in the device list.</param>
 /// <param name="Device">The saved entry with the MAC address that answered filled in.</param>
 /// <param name="ModuleName">The module name the device that answered reported.</param>
-internal sealed record WizMacCandidate(int Index, WizDevice Device, string ModuleName)
+/// <param name="PickedAddress">The address of a device being added that reports the same MAC, or null.</param>
+internal sealed record WizMacCandidate(int Index, WizDevice Device, string ModuleName, string? PickedAddress = null)
 {
     /// <summary>Whether the module looks like a different kind of device (plug or light) from the saved entry.</summary>
     public bool IsTypeMismatch => WizModuleInference.InferDeviceType(ModuleName) != Device.DeviceType;
@@ -40,15 +43,15 @@ internal static class WizDeviceList
     /// <returns>A message naming the device, and the number of actions that go with it when there are any.</returns>
     public static string ConfirmRemoveMessage(string deviceName, int actionCount) =>
         actionCount > 0
-            ? $"Remove '{deviceName}'? This also removes {actionCount} mapped action(s) that use it."
-            : $"Remove '{deviceName}'?";
+            ? $"Remove '{DisplayName(deviceName)}'? This also removes {actionCount} mapped action(s) that use it."
+            : $"Remove '{DisplayName(deviceName)}'?";
 
     /// <summary>The question asked before an edit that makes mapped actions invalid is applied.</summary>
     /// <param name="deviceName">The device's name after the edit.</param>
     /// <param name="actionCount">How many mapped actions the edit makes invalid.</param>
     /// <returns>A message saying how many of the device's actions will be removed.</returns>
     public static string ConfirmEditMessage(string deviceName, int actionCount) =>
-        $"Saving these changes to '{deviceName}' removes {actionCount} mapped action(s) that are no longer valid for it. Continue?";
+        $"Saving these changes to '{DisplayName(deviceName)}' removes {actionCount} mapped action(s) that are no longer valid for it. Continue?";
 
     /// <summary>
     /// Whether another device in <paramref name="devices"/> already uses <paramref name="ipAddress"/>.
@@ -161,7 +164,7 @@ internal static class WizDeviceList
     /// <param name="device">The device at its new address.</param>
     /// <returns>A message naming the device and its new address.</returns>
     public static string RelocatedMessage(WizDevice device) =>
-        $"'{device.Name}' stopped answering at its old address and was found at {device.IpAddress}.";
+        $"'{DisplayName(device.Name)}' stopped answering at its old address and was found at {device.IpAddress}.";
 
     /// <summary>Whether two MAC addresses are the same, ignoring case and any ':' or '-' separators.</summary>
     /// <param name="a">One MAC address, or null.</param>
@@ -182,9 +185,10 @@ internal static class WizDeviceList
     /// </summary>
     /// <param name="devices">The saved devices.</param>
     /// <param name="replies">Every device that answered discovery.</param>
+    /// <param name="picked">The devices about to be added from the same scan, or null for none.</param>
     /// <returns>A candidate for each device that something with a MAC address answered for.</returns>
     public static IReadOnlyList<WizMacCandidate> WithDiscoveredMacs(
-        IReadOnlyList<WizDevice> devices, IEnumerable<WizDiscoveredDevice> replies)
+        IReadOnlyList<WizDevice> devices, IEnumerable<WizDiscoveredDevice> replies, IReadOnlyList<WizDevice>? picked = null)
     {
         var replyByAddress = replies
             .Where(r => r.MacAddress is not null)
@@ -198,7 +202,8 @@ internal static class WizDeviceList
                 && replyByAddress.TryGetValue(ip, out var reply)
                 && !IsMacTaken(devices, reply.MacAddress))
             {
-                candidates.Add(new WizMacCandidate(i, devices[i] with { MacAddress = reply.MacAddress }, reply.ModuleName));
+                var other = picked?.FirstOrDefault(d => SameMac(d.MacAddress, reply.MacAddress) && !SameAddress(d.IpAddress, ip));
+                candidates.Add(new WizMacCandidate(i, devices[i] with { MacAddress = reply.MacAddress }, reply.ModuleName, other?.IpAddress));
             }
         }
 
@@ -237,7 +242,8 @@ internal static class WizDeviceList
 
     /// <summary>
     /// Splits discovery's candidates into the groups asked about separately: the same kind of device, then a
-    /// different kind, then any whose MAC address answered for more than one entry (same kind first).
+    /// different kind, then any whose MAC address also answered for another entry or for a device being
+    /// added (same kind first).
     /// </summary>
     /// <param name="candidates">Every candidate from <see cref="WithDiscoveredMacs"/>.</param>
     /// <returns>The non-empty groups, in the order to ask about them.</returns>
@@ -246,7 +252,7 @@ internal static class WizDeviceList
         var shared = SharedMacs(candidates);
         return candidates
             .OrderBy(c => c.IsTypeMismatch)
-            .GroupBy(c => shared.Contains(c.Device.MacAddress) ? 2 : Convert.ToInt32(c.IsTypeMismatch))
+            .GroupBy(c => shared.Contains(c.Device.MacAddress) || c.PickedAddress is not null ? 2 : Convert.ToInt32(c.IsTypeMismatch))
             .OrderBy(g => g.Key)
             .Select(g => (IReadOnlyList<WizMacCandidate>)g.ToList())
             .ToList();
@@ -254,9 +260,9 @@ internal static class WizDeviceList
 
     /// <summary>Whether the confirmation for these candidates should have No preselected.</summary>
     /// <param name="candidates">The devices asked about together.</param>
-    /// <returns>True when one is a different kind of device, or two report the same MAC address.</returns>
+    /// <returns>True when one is a different kind of device, or its MAC address answered more than once.</returns>
     public static bool DefaultsToNo(IReadOnlyList<WizMacCandidate> candidates) =>
-        candidates.Any(c => c.IsTypeMismatch) || SharedMacs(candidates).Count > 0;
+        candidates.Any(c => c.IsTypeMismatch || c.PickedAddress is not null) || SharedMacs(candidates).Count > 0;
 
     /// <summary>The MAC addresses that more than one candidate reports.</summary>
     /// <param name="candidates">The candidates to compare.</param>
@@ -310,16 +316,57 @@ internal static class WizDeviceList
 
     /// <summary>One line of <see cref="ConfirmMacBindingMessage"/>.</summary>
     /// <param name="candidate">The device and the reply at its address.</param>
-    /// <returns>The device's name, address and MAC, plus both kinds and the module name when they differ.</returns>
+    /// <returns>
+    /// The device's name, address and MAC, plus both kinds and the module name when they differ, and the
+    /// address of a device being added with the same MAC.
+    /// </returns>
     private static string DescribeCandidate(WizMacCandidate candidate)
     {
         var device = candidate.Device;
-        var line = $"  {device.Name} - {device.IpAddress} - MAC {device.MacAddress}";
+        var line = $"  {DisplayName(device.Name)} - {device.IpAddress} - MAC {device.MacAddress}";
+        if (candidate.PickedAddress is { } picked)
+        {
+            line += $" (the device you're adding at {picked} reports this MAC too: Yes gives it to this entry, No leaves it with the new device)";
+        }
+
         return candidate.IsTypeMismatch
             ? $"{line} (saved as a {KindName(device.DeviceType)}, but module \"{DisplayModuleName(candidate.ModuleName)}\" looks like a "
                 + $"{KindName(WizModuleInference.InferDeviceType(candidate.ModuleName))})"
             : line;
     }
+
+    /// <summary>The longest device name shown in a prompt or given to a discovered device.</summary>
+    private const int MaxDeviceNameLength = 64;
+
+    /// <summary>
+    /// A device name fit for one line of a prompt: a discovered device is named by whatever answered on
+    /// the LAN, so control and formatting characters are dropped and the length capped.
+    /// </summary>
+    /// <param name="name">The name as stored or reported.</param>
+    /// <returns>The cleaned name.</returns>
+    public static string DisplayName(string name)
+    {
+        // By rune, not char: some formatting characters are surrogate pairs, and the cap mustn't split one.
+        var cleaned = new StringBuilder(MaxDeviceNameLength);
+        foreach (var rune in name.EnumerateRunes().Where(IsDisplayable))
+        {
+            if (cleaned.Length + rune.Utf16SequenceLength > MaxDeviceNameLength)
+            {
+                break;
+            }
+
+            cleaned.Append(rune.ToString());
+        }
+
+        return cleaned.ToString();
+    }
+
+    /// <summary>Whether a character can be shown in a one-line device name.</summary>
+    /// <param name="rune">The character.</param>
+    /// <returns>False for control, formatting, and line or paragraph separator characters.</returns>
+    private static bool IsDisplayable(Rune rune) =>
+        Rune.GetUnicodeCategory(rune) is not (UnicodeCategory.Control or UnicodeCategory.Format
+            or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator);
 
     /// <summary>The longest module name shown in a prompt; real ones are about 20 characters.</summary>
     private const int MaxModuleNameLength = 40;

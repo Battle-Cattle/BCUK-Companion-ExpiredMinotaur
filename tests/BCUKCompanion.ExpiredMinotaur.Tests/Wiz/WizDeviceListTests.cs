@@ -444,4 +444,47 @@ public sealed class WizDeviceListTests
         Assert.Equal(1, WizDeviceList.IndexOf(devices, id));
         Assert.Equal(-1, WizDeviceList.IndexOf(devices, Guid.NewGuid()));
     }
+
+    [Fact]
+    public void ADiscoveredDevicesName_IsOneShortLine()
+    {
+        var reported = "ESP25\r\n\0\u202E_" + new string('x', 200);
+
+        var device = WizModuleInference.ToDevice(new WizDiscoveredDevice("192.168.1.20", reported), Guid.NewGuid());
+
+        Assert.Equal("ESP25_" + new string('x', 58), device.Name);
+    }
+
+    [Fact]
+    public void Prompts_CleanASavedDevicesName()
+    {
+        const string Name = "Desk\n\0lamp";
+
+        Assert.Equal("Remove 'Desklamp'?", WizDeviceList.ConfirmRemoveMessage(Name, 0));
+        Assert.Contains("to 'Desklamp' removes", WizDeviceList.ConfirmEditMessage(Name, 1));
+    }
+
+    [Fact]
+    public void AMacAlsoReportedByADeviceBeingAdded_IsAskedAboutSeparatelyAndSaysSo()
+    {
+        var saved = new WizDevice(Guid.NewGuid(), "Desk", "192.168.1.20", WizDeviceType.Light, true, true, true);
+        var picked = saved with { Id = Guid.NewGuid(), IpAddress = "192.168.1.30", MacAddress = "A8:BB:50:11:22:33" };
+        WizDiscoveredDevice[] replies = [new("192.168.1.20", "ESP25_SHRGB_01", "a8bb50112233")];
+
+        var candidates = WizDeviceList.WithDiscoveredMacs([saved], replies, [picked]);
+
+        Assert.Equal("192.168.1.30", Assert.Single(candidates).PickedAddress);
+        Assert.True(WizDeviceList.DefaultsToNo(candidates));
+        Assert.Contains("adding at 192.168.1.30 reports this MAC too: Yes gives it to this entry", WizDeviceList.ConfirmMacBindingMessage(candidates));
+    }
+
+    [Theory]
+    [InlineData(62, 62, "\U0001F4A1")]
+    [InlineData(63, 63, "")]
+    public void DisplayName_NeverCutsACharacterInHalf(int before, int kept, string emoji) =>
+        Assert.Equal(new string('a', kept) + emoji, WizDeviceList.DisplayName(new string('a', before) + "\U0001F4A1"));
+
+    [Fact]
+    public void DisplayName_DropsFormattingCharactersMadeOfSurrogatePairs() =>
+        Assert.Equal("Desk", WizDeviceList.DisplayName("Desk\U000E0001"));
 }
