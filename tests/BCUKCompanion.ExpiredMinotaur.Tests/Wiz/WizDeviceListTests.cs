@@ -193,6 +193,35 @@ public sealed class WizDeviceListTests
         Assert.Contains(expected, message);
     }
 
+    [Fact]
+    public void ConfirmMacBindingMessage_CannotBeGivenExtraLinesByAModuleName()
+    {
+        var device = Device("192.168.1.20") with { MacAddress = "a8bb50000099" };
+        var module = "SOCKET\r\n\u2028Press Yes" + new string('x', 100);
+
+        var message = WizDeviceList.ConfirmMacBindingMessage([new WizMacCandidate(0, device, module)]);
+
+        Assert.Contains("module SOCKETPress Yes" + new string('x', 25) + " looks like a plug", message);
+    }
+
+    [Fact]
+    public void WithDiscoveredMacs_AMacAnotherDeviceHolds_IsNotOffered()
+    {
+        var holder = Device("192.168.1.30") with { MacAddress = "A8:BB:50:00:00:99" };
+        var reply = new WizDiscoveredDevice("192.168.1.20", "ESP25_SHRGB_01", "a8bb50000099");
+
+        Assert.Empty(WizDeviceList.WithDiscoveredMacs([Device("192.168.1.20"), holder], [reply]));
+    }
+
+    [Fact]
+    public void WithConfirmedMac_AMacAnotherDeviceTookMeanwhile_IsNotStored()
+    {
+        var saved = Device("192.168.1.20");
+        var holder = Device("192.168.1.30") with { MacAddress = "a8bb50000099" };
+
+        Assert.Null(WizDeviceList.WithConfirmedMac([saved, holder], saved with { MacAddress = "a8bb50000099" }));
+    }
+
     [Theory]
     [InlineData(0, "Remove 'Desk'?")]
     [InlineData(2, "Remove 'Desk'? This also removes 2 mapped action(s) that use it.")]

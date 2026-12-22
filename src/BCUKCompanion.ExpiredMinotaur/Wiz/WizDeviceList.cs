@@ -176,7 +176,9 @@ internal static class WizDeviceList
     /// can be found again later. Another device could hold the address, so callers confirm the result
     /// with the user (see <see cref="ConfirmMacBindingMessage"/>) before saving it, and can ask
     /// separately about a reply that is a different kind of device (plug or light) from the saved
-    /// entry (<see cref="WizMacCandidate.IsTypeMismatch"/>). Devices with no address are skipped.
+    /// entry (<see cref="WizMacCandidate.IsTypeMismatch"/>). Devices with no address are skipped, and so
+    /// is a MAC address another saved device already has: two entries sharing one would let relocation
+    /// move the wrong one.
     /// </summary>
     /// <param name="devices">The saved devices.</param>
     /// <param name="replies">Every device that answered discovery.</param>
@@ -193,7 +195,8 @@ internal static class WizDeviceList
         {
             if (devices[i].MacAddress is null
                 && devices[i].IpAddress is { } ip
-                && replyByAddress.TryGetValue(ip, out var reply))
+                && replyByAddress.TryGetValue(ip, out var reply)
+                && !IsMacTaken(devices, reply.MacAddress))
             {
                 candidates.Add(new WizMacCandidate(i, devices[i] with { MacAddress = reply.MacAddress }, reply.ModuleName));
             }
@@ -210,7 +213,7 @@ internal static class WizDeviceList
     /// <param name="candidate">The device as discovery proposed it: the saved entry's address, plus the MAC that answered.</param>
     /// <returns>
     /// The entry's current index and the entry with just the MAC added; or null when it's gone, already
-    /// has a MAC, or no longer has the address discovery answered at.
+    /// has a MAC, no longer has the address discovery answered at, or another entry has that MAC.
     /// </returns>
     public static (int Index, WizDevice Device)? WithConfirmedMac(IList<WizDevice> devices, WizDevice candidate)
     {
@@ -221,10 +224,19 @@ internal static class WizDeviceList
         }
 
         var current = devices[index];
-        return current.MacAddress is null && string.Equals(current.IpAddress, candidate.IpAddress, StringComparison.OrdinalIgnoreCase)
+        return current.MacAddress is null
+            && string.Equals(current.IpAddress, candidate.IpAddress, StringComparison.OrdinalIgnoreCase)
+            && !IsMacTaken(devices, candidate.MacAddress)
             ? (index, current with { MacAddress = candidate.MacAddress })
             : null;
     }
+
+    /// <summary>Whether any saved device already has a MAC address.</summary>
+    /// <param name="devices">The saved devices.</param>
+    /// <param name="mac">The MAC address a discovery reply reported, or null.</param>
+    /// <returns>True when one of them has the same hardware address.</returns>
+    private static bool IsMacTaken(IEnumerable<WizDevice> devices, string? mac) =>
+        devices.Any(d => SameMac(d.MacAddress, mac));
 
     /// <summary>The question asked before discovered MAC addresses are stored on saved devices.</summary>
     /// <param name="candidates">The devices that would gain a MAC address, at their saved addresses.</param>
@@ -246,10 +258,22 @@ internal static class WizDeviceList
         var device = candidate.Device;
         var line = $"  {device.Name} - {device.IpAddress} - MAC {device.MacAddress}";
         return candidate.IsTypeMismatch
-            ? $"{line} (saved as a {KindName(device.DeviceType)}, but module {candidate.ModuleName} looks like a "
+            ? $"{line} (saved as a {KindName(device.DeviceType)}, but module {DisplayModuleName(candidate.ModuleName)} looks like a "
                 + $"{KindName(WizModuleInference.InferDeviceType(candidate.ModuleName))})"
             : line;
     }
+
+    /// <summary>The longest module name shown in a prompt; real ones are about 20 characters.</summary>
+    private const int MaxModuleNameLength = 40;
+
+    /// <summary>
+    /// A module name made safe to put in a prompt. It is free text from whatever answered on the LAN, so it
+    /// mustn't be able to add lines that read as part of the question.
+    /// </summary>
+    /// <param name="moduleName">The module name the device reported.</param>
+    /// <returns>The name without control or line-break characters, cut to <see cref="MaxModuleNameLength"/>.</returns>
+    private static string DisplayModuleName(string moduleName) =>
+        new(moduleName.Where(c => !char.IsControl(c) && c is not '\u2028' and not '\u2029').Take(MaxModuleNameLength).ToArray());
 
     /// <summary>How a device type reads in a sentence.</summary>
     /// <param name="type">The device type.</param>

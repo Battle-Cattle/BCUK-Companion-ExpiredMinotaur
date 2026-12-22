@@ -242,15 +242,16 @@ public sealed class WizClientTests
     public async Task DiscoverAsync_SendsEachTargetItsOwnRequests_AndYieldsEachAnsweringDevice()
     {
         // Two devices on the same port but different loopback addresses stand in for two networks.
-        using var first = new FakeWizDevice((_, _) => SystemConfigReply, IPAddress.Parse("127.0.0.1"));
-        using var second = new FakeWizDevice((_, _) => SystemConfigReply, IPAddress.Parse("127.0.0.2"), first.Port);
+        // Each drops its first request, so both are only found if each target is resent to.
+        using var first = new FakeWizDevice((_, n) => n == 1 ? null : SystemConfigReply, IPAddress.Parse("127.0.0.1"));
+        using var second = new FakeWizDevice((_, n) => n == 1 ? null : SystemConfigReply, IPAddress.Parse("127.0.0.2"), first.Port);
         var client = new WizClient(first.Port, () => [IPAddress.Parse("127.0.0.1"), IPAddress.Parse("127.0.0.2")], TimeSpan.FromMilliseconds(100));
 
         var found = await Discover(client, TimeSpan.FromMilliseconds(1000));
 
         // Up to three sends each; a loaded machine may not fit them all in the window.
-        Assert.InRange(first.Requests.Count, 1, 3);
-        Assert.InRange(second.Requests.Count, 1, 3);
+        Assert.InRange(first.Requests.Count, 2, 3);
+        Assert.InRange(second.Requests.Count, 2, 3);
         Assert.Equal(["127.0.0.1", "127.0.0.2"], found.Select(d => d.IpAddress).Order());
     }
 
