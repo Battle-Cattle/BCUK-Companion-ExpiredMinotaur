@@ -551,7 +551,10 @@ public sealed class TreadmillClientTests : IDisposable
                 memory);
             stuck.StatusChanged += (_, message) => statuses.Enqueue(message);
 
-            Assert.True(await stuck.ConnectAsync());
+            Assert.False(await stuck.ConnectAsync());
+            Assert.StartsWith("Couldn't read which treadmill is yours", statuses.Last());
+
+            Assert.True(await stuck.ConnectAsync(found => Task.FromResult<FitnessMachine?>(found[0])));
             Assert.Contains("Couldn't save which treadmill this is", statuses.Last());
 
             await stuck.ForgetTreadmillAsync();

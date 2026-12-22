@@ -54,7 +54,7 @@ internal sealed class TreadmillDeviceMemory
     /// <returns>The address in it, or null.</returns>
     private ulong? Read()
     {
-        if (file is null || !File.Exists(file))
+        if (file is null)
         {
             return null;
         }
@@ -65,6 +65,11 @@ internal sealed class TreadmillDeviceMemory
             {
                 return address;
             }
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            // Nothing was ever saved.
+            return null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

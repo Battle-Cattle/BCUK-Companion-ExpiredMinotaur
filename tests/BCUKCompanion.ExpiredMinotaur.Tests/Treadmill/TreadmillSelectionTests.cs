@@ -90,4 +90,22 @@ public sealed class TreadmillSelectionTests
         Assert.StartsWith("Couldn't read", unattended.Problem);
         Assert.True(TreadmillSelection.Select([Other], null, canAsk: true, unreadable: true).Ask);
     }
+
+    [Fact]
+    public void Memory_TellsAMissingFileFromOneItCantOpen()
+    {
+        var directory = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            Assert.False(new TreadmillDeviceMemory(Path.Combine(directory, "none")).IsUnreadable);
+            Assert.False(new TreadmillDeviceMemory(Path.Combine(directory, "no-folder", "none")).IsUnreadable);
+
+            // File.Exists is false for a directory, but something is there.
+            Assert.True(new TreadmillDeviceMemory(directory).IsUnreadable);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
 }
