@@ -13,16 +13,16 @@ namespace BCUKCompanion.ExpiredMinotaur.Wiz.UI;
 /// <param name="ShowStatus">Shows a message in the window's status line.</param>
 /// <param name="RemoveActions">Removes every mapped action the predicate matches and returns how many it removed.</param>
 /// <param name="RefreshActions">Redraws the mappings' action lists, e.g. after a device was renamed.</param>
-/// <param name="BuildContext">The context mapped actions validate against, over the current device list.</param>
+/// <param name="CountActions">Counts the mapped actions the predicate matches, leaving them in place.</param>
 public sealed record WizDevicesTabHost(
     Action<string> ShowStatus,
     Func<Func<IEventAction, bool>, int> RemoveActions,
     Action RefreshActions,
-    Func<IEventActionContext> BuildContext);
+    Func<Func<IEventAction, bool>, int> CountActions);
 
 /// <summary>
 /// The Actions window's "Devices" tab: the WiZ device list and its Add/Edit/Remove/Discover
-/// buttons. Editing or removing a device also drops the mapped actions it made invalid.
+/// buttons. Editing or removing a device also drops the mapped actions it made invalid, after asking.
 /// </summary>
 public sealed class WizDevicesTab : DockPanel
 {
@@ -39,12 +39,22 @@ public sealed class WizDevicesTab : DockPanel
     /// Asks whether devices that answered discovery at saved addresses are the same physical devices
     /// (true to store their MAC addresses); tests replace it.
     /// </summary>
-    internal Func<IReadOnlyList<WizDevice>, bool> ConfirmMacBindings { get; set; } = candidates =>
+    internal Func<IReadOnlyList<WizMacCandidate>, bool> ConfirmMacBindings { get; set; } = candidates =>
         System.Windows.MessageBox.Show(
             WizDeviceList.ConfirmMacBindingMessage(candidates),
             "Confirm devices",
             MessageBoxButton.YesNo,
-            MessageBoxImage.Question) == MessageBoxResult.Yes;
+            MessageBoxImage.Question,
+            candidates.Any(c => c.IsTypeMismatch) ? MessageBoxResult.No : MessageBoxResult.Yes) == MessageBoxResult.Yes;
+
+    /// <summary>Asks whether to go ahead with a change that removes something (true to go ahead); tests replace it.</summary>
+    internal Func<string, bool> ConfirmRemoval { get; set; } = question =>
+        System.Windows.MessageBox.Show(
+            question,
+            "Confirm removal",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning,
+            MessageBoxResult.No) == MessageBoxResult.Yes;
 
     /// <summary>Builds the tab over <paramref name="devices"/>, which it edits in place.</summary>
     /// <param name="devices">The window's device list; the tab adds, replaces and removes entries in it.</param>
@@ -109,8 +119,9 @@ public sealed class WizDevicesTab : DockPanel
 
     /// <summary>
     /// Replaces the selected device with the edited one and removes any of its actions the edit
-    /// made invalid (e.g. SetColor on a device that no longer supports color). A move to a new
-    /// address while the dialog was open is kept unless the dialog changed the address too.
+    /// made invalid (e.g. SetColor on a device that no longer supports color), asking first when
+    /// there are any. A move to a new address while a dialog was open is kept unless the edit
+    /// changed the address too.
     /// </summary>
     private void OnEditDevice()
     {
@@ -126,30 +137,65 @@ public sealed class WizDevicesTab : DockPanel
             return;
         }
 
-        if (WizDeviceList.EditTarget(devices, selected, updated) is not var (index, device))
+        if (ResolveEdit(selected, updated) is not var (_, proposed) || !ConfirmInvalidatedActions(proposed))
         {
-            host.ShowStatus(WizDeviceList.EditedDeviceGoneMessage);
             return;
         }
 
-        if (WizDeviceList.IsDuplicateIp(devices, device.IpAddress, exceptId: device.Id))
+        // The list may have changed while the confirmation was open, so the edit is resolved again.
+        if (ResolveEdit(selected, updated) is not var (index, device))
         {
-            host.ShowStatus(WizDeviceList.DuplicateIpMessage);
             return;
         }
 
         devices[index] = device;
-
-        var context = host.BuildContext();
-        var removedActionCount = host.RemoveActions(
-            a => a is WizDeviceActionBase d && d.DeviceId == device.Id && d.Validate(context).Count > 0);
+        var removedActionCount = host.RemoveActions(InvalidatedBy(device));
 
         // Even with nothing removed: the actions' descriptions include the device's name.
         host.RefreshActions();
         host.ShowStatus(WizDeviceList.UpdatedMessage(removedActionCount));
     }
 
-    /// <summary>Removes the selected device and every action that targeted it.</summary>
+    /// <summary>Works out where an edit goes and what it stores, saying why when it can't be applied.</summary>
+    /// <param name="opened">The device as it was when the edit dialog opened.</param>
+    /// <param name="edited">The dialog's result.</param>
+    /// <returns>The index and entry to store; or null when the device is gone or the address is taken.</returns>
+    private (int Index, WizDevice Device)? ResolveEdit(WizDevice opened, WizDevice edited)
+    {
+        if (WizDeviceList.EditTarget(devices, opened, edited) is not var (index, device))
+        {
+            host.ShowStatus(WizDeviceList.EditedDeviceGoneMessage);
+            return null;
+        }
+
+        if (WizDeviceList.IsDuplicateIp(devices, device.IpAddress, exceptId: device.Id))
+        {
+            host.ShowStatus(WizDeviceList.DuplicateIpMessage);
+            return null;
+        }
+
+        return (index, device);
+    }
+
+    /// <summary>Asks before an edit that would remove mapped actions.</summary>
+    /// <param name="edited">The entry the edit would store.</param>
+    /// <returns>True when no action would be removed, or the user agreed to remove them.</returns>
+    private bool ConfirmInvalidatedActions(WizDevice edited)
+    {
+        var count = host.CountActions(InvalidatedBy(edited));
+        return count == 0 || ConfirmRemoval(WizDeviceList.ConfirmEditMessage(edited.Name, count));
+    }
+
+    /// <summary>Matches the device's actions that would be invalid once <paramref name="edited"/> is stored.</summary>
+    /// <param name="edited">The entry the edit stores.</param>
+    /// <returns>True for each action targeting the device that fails validation against the new entry.</returns>
+    private Func<IEventAction, bool> InvalidatedBy(WizDevice edited)
+    {
+        var context = new WizActionContext(wizClient, [edited]);
+        return a => a is WizDeviceActionBase d && d.DeviceId == edited.Id && d.Validate(context).Count > 0;
+    }
+
+    /// <summary>Removes the selected device and every action that targeted it, if the user confirms.</summary>
     private void OnRemoveDevice()
     {
         if (devicesList.SelectedItem is not WizDevice selected)
@@ -158,22 +204,46 @@ public sealed class WizDevicesTab : DockPanel
             return;
         }
 
-        devices.Remove(selected);
+        Func<IEventAction, bool> targetsSelected = a => a is WizDeviceActionBase d && d.DeviceId == selected.Id;
+        if (!ConfirmRemoval(WizDeviceList.ConfirmRemoveMessage(selected.Name, host.CountActions(targetsSelected))))
+        {
+            return;
+        }
 
-        var removedActionCount = host.RemoveActions(a => a is WizDeviceActionBase d && d.DeviceId == selected.Id);
+        // By id: a relocation adopted while the confirmation was open replaces the entry.
+        var index = WizDeviceList.IndexOf(devices, selected.Id);
+        if (index >= 0)
+        {
+            devices.RemoveAt(index);
+        }
+
+        var removedActionCount = host.RemoveActions(targetsSelected);
         host.ShowStatus(WizDeviceList.RemovedMessage(removedActionCount));
     }
 
     /// <summary>
     /// Fills in the MAC address of saved devices that answered discovery, if the user confirms they
     /// are the same physical devices (devices saved before MAC addresses were recorded, or whose
-    /// address was edited, pick theirs up from a scan).
+    /// address was edited, pick theirs up from a scan). Replies that are a different kind of device
+    /// from the saved entry are asked about separately, so declining them keeps the rest.
     /// </summary>
     /// <param name="replies">Every device that answered discovery.</param>
     private void StoreConfirmedMacs(IEnumerable<WizDiscoveredDevice> replies)
     {
-        var candidates = WizDeviceList.WithDiscoveredMacs(devices, replies).Select(u => u.Device).ToList();
-        if (candidates.Count == 0 || !ConfirmMacBindings(candidates))
+        var groups = WizDeviceList.WithDiscoveredMacs(devices, replies)
+            .GroupBy(c => c.IsTypeMismatch)
+            .OrderBy(g => g.Key);
+        foreach (var group in groups)
+        {
+            StoreIfConfirmed(group.ToList());
+        }
+    }
+
+    /// <summary>Stores the candidates' MAC addresses if the user confirms them.</summary>
+    /// <param name="candidates">The devices asked about together.</param>
+    private void StoreIfConfirmed(IReadOnlyList<WizMacCandidate> candidates)
+    {
+        if (!ConfirmMacBindings(candidates))
         {
             return;
         }
@@ -181,7 +251,7 @@ public sealed class WizDevicesTab : DockPanel
         // The list may have changed while the confirmation was open, so each entry is looked up again.
         foreach (var candidate in candidates)
         {
-            if (WizDeviceList.WithConfirmedMac(devices, candidate) is var (index, device))
+            if (WizDeviceList.WithConfirmedMac(devices, candidate.Device) is var (index, device))
             {
                 devices[index] = device;
             }

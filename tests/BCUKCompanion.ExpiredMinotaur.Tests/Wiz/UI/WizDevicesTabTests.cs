@@ -31,8 +31,19 @@ public sealed class WizDevicesTabTests
                         return removed;
                     },
                     () => Refreshes++,
-                    () => new WizActionContext(new WizClient(), Devices)));
+                    predicate => Actions.Count(a => predicate(a))));
+            Tab.ConfirmRemoval = question =>
+            {
+                Questions.Add(question);
+                return AgreeToRemoval;
+            };
         }
+
+        /// <summary>The answer to every removal prompt.</summary>
+        public bool AgreeToRemoval { get; set; } = true;
+
+        /// <summary>The removal prompts shown, in order.</summary>
+        public List<string> Questions { get; } = [];
 
         public ObservableCollection<WizDevice> Devices { get; } = [Desk, Fan];
 
@@ -148,6 +159,43 @@ public sealed class WizDevicesTabTests
             Assert.Equal(3, rig.Actions.Count);
             Assert.Equal(1, rig.Refreshes);
             Assert.Equal([WizDeviceList.UpdatedMessage(1)], rig.Statuses);
+            Assert.Equal([WizDeviceList.ConfirmEditMessage("Desk lamp", 1)], rig.Questions);
+        });
+    }
+
+    [SkippableFact]
+    public void Edit_DecliningTheRemovalOfActions_ChangesNothing()
+    {
+        WindowsOnly.Skip();
+        WpfTest.Run(() =>
+        {
+            var rig = new Rig { AgreeToRemoval = false };
+            rig.List.SelectedItem = Desk;
+            rig.OnDialog(dialog => Fill(dialog, "Desk lamp", Desk.IpAddress, supportsColor: false));
+
+            rig.Click("Edit");
+
+            Assert.Equal(Desk, rig.Devices[0]);
+            Assert.Equal(4, rig.Actions.Count);
+            Assert.Empty(rig.Statuses);
+            Assert.Single(rig.Questions);
+        });
+    }
+
+    [SkippableFact]
+    public void Edit_RemovingNoActions_DoesNotAsk()
+    {
+        WindowsOnly.Skip();
+        WpfTest.Run(() =>
+        {
+            var rig = new Rig();
+            rig.List.SelectedItem = Desk;
+            rig.OnDialog(dialog => Fill(dialog, "Desk lamp", Desk.IpAddress));
+
+            rig.Click("Edit");
+
+            Assert.Equal("Desk lamp", rig.Devices[0].Name);
+            Assert.Empty(rig.Questions);
         });
     }
 
@@ -201,6 +249,45 @@ public sealed class WizDevicesTabTests
             Assert.Equal(2, rig.Actions.Count(a => a is WizDeviceActionBase d && d.DeviceId == Desk.Id));
             Assert.DoesNotContain(rig.Actions, a => a is WizDeviceActionBase d && d.DeviceId == Fan.Id);
             Assert.Equal([WizDeviceList.RemovedMessage(1)], rig.Statuses);
+            Assert.Equal([WizDeviceList.ConfirmRemoveMessage("Fan", 1)], rig.Questions);
+        });
+    }
+
+    [SkippableFact]
+    public void Remove_Declined_KeepsTheDeviceAndItsActions()
+    {
+        WindowsOnly.Skip();
+        WpfTest.Run(() =>
+        {
+            var rig = new Rig { AgreeToRemoval = false };
+            rig.List.SelectedItem = Desk;
+
+            rig.Click("Remove");
+
+            Assert.Equal([Desk, Fan], rig.Devices);
+            Assert.Equal(4, rig.Actions.Count);
+            Assert.Empty(rig.Statuses);
+            Assert.Equal([WizDeviceList.ConfirmRemoveMessage("Desk", 2)], rig.Questions);
+        });
+    }
+
+    [SkippableFact]
+    public void Remove_OfADeviceThatMovedWhileConfirming_StillRemovesIt()
+    {
+        WindowsOnly.Skip();
+        WpfTest.Run(() =>
+        {
+            var rig = new Rig();
+            rig.List.SelectedItem = Desk;
+            rig.Tab.ConfirmRemoval = _ =>
+            {
+                rig.Devices[0] = Desk with { IpAddress = "192.168.1.45" };
+                return true;
+            };
+
+            rig.Click("Remove");
+
+            Assert.Equal([Fan], rig.Devices);
         });
     }
 
@@ -237,7 +324,7 @@ public sealed class WizDevicesTabTests
             var rig = new Rig(fake.CreateClient());
             var known = new WizDevice(Guid.NewGuid(), "Lamp", IPAddress.Loopback.ToString(), WizDeviceType.Light, true, true, true);
             rig.Devices.Add(known);
-            IReadOnlyList<WizDevice>? asked = null;
+            IReadOnlyList<WizMacCandidate>? asked = null;
             rig.Tab.ConfirmMacBindings = candidates =>
             {
                 asked = candidates;
@@ -252,7 +339,7 @@ public sealed class WizDevicesTabTests
             rig.Click("Discover...");
 
             Assert.Equal(known with { MacAddress = "a8bb50112233" }, rig.Devices[^1]);
-            Assert.Equal(known with { MacAddress = "a8bb50112233" }, Assert.Single(asked!));
+            Assert.Equal(known with { MacAddress = "a8bb50112233" }, Assert.Single(asked!).Device);
             Assert.Equal(3, rig.Devices.Count);
         });
     }
@@ -277,6 +364,37 @@ public sealed class WizDevicesTabTests
             rig.Click("Discover...");
 
             Assert.Equal(known, rig.Devices[^1]);
+        });
+    }
+
+    [SkippableTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Discover_AsksAboutADifferentKindOfDevice(bool accept)
+    {
+        WindowsOnly.Skip();
+        using var fake = new FakeWizDevice((_, _) => """{"result":{"moduleName":"ESP10_SOCKET_06","mac":"a8bb50112233"}}""");
+        WpfTest.Run(() =>
+        {
+            var rig = new Rig(fake.CreateClient());
+            var known = new WizDevice(Guid.NewGuid(), "Lamp", IPAddress.Loopback.ToString(), WizDeviceType.Light, true, true, true);
+            rig.Devices.Add(known);
+            var mismatches = new List<bool>();
+            rig.Tab.ConfirmMacBindings = candidates =>
+            {
+                mismatches.AddRange(candidates.Select(c => c.IsTypeMismatch));
+                return accept;
+            };
+            rig.Tab.ShowDialogWindow = window => WpfTest.ShowDialog(window, async dialog =>
+            {
+                await WpfTest.WaitUntil(() => WpfTest.Texts(dialog).Any(t => t.StartsWith("No new devices found.")));
+                WpfTest.Click(dialog, "Close");
+            });
+
+            rig.Click("Discover...");
+
+            Assert.Equal([true], mismatches);
+            Assert.Equal(accept ? "a8bb50112233" : null, rig.Devices[^1].MacAddress);
         });
     }
 

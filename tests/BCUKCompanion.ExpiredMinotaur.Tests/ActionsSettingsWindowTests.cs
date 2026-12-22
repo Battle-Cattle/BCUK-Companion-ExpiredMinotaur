@@ -90,6 +90,42 @@ public sealed class ActionsSettingsWindowTests
     }
 
     [SkippableFact]
+    public void RemovingADevice_AsksWithTheNumberOfMappedActions()
+    {
+        WindowsOnly.Skip();
+        using var temp = new TempActionsStore();
+        temp.Store.Save(new ActionsConfig
+        {
+            Devices = [Desk],
+            Mappings =
+            [
+                new EventActionMapping("Hydrate", [new WizTurnOnAction { DeviceId = Desk.Id }, new DelayAction()]),
+                new EventActionMapping("Lights", [new WizTurnOffAction { DeviceId = Desk.Id }]),
+            ],
+        });
+        var treadmill = new FakeTreadmill();
+        WpfTest.Run(() =>
+        {
+            var window = new ActionsSettingsWindow(temp.Store, new WizClient(), treadmill.Client);
+            var tab = WpfTest.All<WizDevicesTab>(window).Single();
+            var list = WpfTest.All<ListBox>(tab).Single();
+            list.SelectedItem = list.Items[0];
+            var questions = new List<string>();
+            tab.ConfirmRemoval = question =>
+            {
+                questions.Add(question);
+                return true;
+            };
+
+            WpfTest.Click(tab, "Remove");
+
+            Assert.Equal([WizDeviceList.ConfirmRemoveMessage("Desk", 2)], questions);
+            Assert.Contains(WizDeviceList.RemovedMessage(2), WpfTest.Texts(window));
+        });
+        treadmill.Client.Dispose();
+    }
+
+    [SkippableFact]
     public void OffersTheWizAndTreadmillEditors_OverBothContexts()
     {
         WindowsOnly.Skip();
