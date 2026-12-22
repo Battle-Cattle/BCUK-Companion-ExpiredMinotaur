@@ -182,8 +182,8 @@ public sealed class WizDeviceListTests
     }
 
     [Theory]
-    [InlineData(WizDeviceType.Light, "ESP10_SOCKET_06", "saved as a light, but module ESP10_SOCKET_06 looks like a plug")]
-    [InlineData(WizDeviceType.Plug, "ESP25_SHRGB_01", "saved as a plug, but module ESP25_SHRGB_01 looks like a light")]
+    [InlineData(WizDeviceType.Light, "ESP10_SOCKET_06", "saved as a light, but module \"ESP10_SOCKET_06\" looks like a plug")]
+    [InlineData(WizDeviceType.Plug, "ESP25_SHRGB_01", "saved as a plug, but module \"ESP25_SHRGB_01\" looks like a light")]
     public void ConfirmMacBindingMessage_NamesTheModuleOfAMismatchedReply(WizDeviceType savedAs, string module, string expected)
     {
         var device = Device("192.168.1.20") with { DeviceType = savedAs, MacAddress = "a8bb50000099" };
@@ -197,11 +197,11 @@ public sealed class WizDeviceListTests
     public void ConfirmMacBindingMessage_CannotBeGivenExtraLinesByAModuleName()
     {
         var device = Device("192.168.1.20") with { MacAddress = "a8bb50000099" };
-        var module = "SOCKET\r\n\u2028Press Yes" + new string('x', 100);
+        var module = "SOCKET\r\n\u2028\u202E\"Press Yes" + new string('x', 100);
 
         var message = WizDeviceList.ConfirmMacBindingMessage([new WizMacCandidate(0, device, module)]);
 
-        Assert.Contains("module SOCKETPress Yes" + new string('x', 25) + " looks like a plug", message);
+        Assert.Contains("module \"SOCKETPress Yes" + new string('x', 25) + "\" looks like a plug", message);
     }
 
     [Fact]

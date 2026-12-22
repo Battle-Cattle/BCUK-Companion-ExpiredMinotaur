@@ -282,7 +282,7 @@ internal static class WizDeviceList
         var device = candidate.Device;
         var line = $"  {device.Name} - {device.IpAddress} - MAC {device.MacAddress}";
         return candidate.IsTypeMismatch
-            ? $"{line} (saved as a {KindName(device.DeviceType)}, but module {DisplayModuleName(candidate.ModuleName)} looks like a "
+            ? $"{line} (saved as a {KindName(device.DeviceType)}, but module \"{DisplayModuleName(candidate.ModuleName)}\" looks like a "
                 + $"{KindName(WizModuleInference.InferDeviceType(candidate.ModuleName))})"
             : line;
     }
@@ -292,12 +292,13 @@ internal static class WizDeviceList
 
     /// <summary>
     /// A module name made safe to put in a prompt. It is free text from whatever answered on the LAN, so it
-    /// mustn't be able to add lines that read as part of the question.
+    /// mustn't be able to add lines, reorder the text or close the quotes it is shown in. Real names are
+    /// plain ASCII, so nothing else is kept.
     /// </summary>
     /// <param name="moduleName">The module name the device reported.</param>
-    /// <returns>The name without control or line-break characters, cut to <see cref="MaxModuleNameLength"/>.</returns>
+    /// <returns>Its printable ASCII characters other than <c>"</c>, cut to <see cref="MaxModuleNameLength"/>.</returns>
     private static string DisplayModuleName(string moduleName) =>
-        new(moduleName.Where(c => !char.IsControl(c) && c is not '\u2028' and not '\u2029').Take(MaxModuleNameLength).ToArray());
+        new(moduleName.Where(c => c is >= ' ' and <= '~' and not '"').Take(MaxModuleNameLength).ToArray());
 
     /// <summary>How a device type reads in a sentence.</summary>
     /// <param name="type">The device type.</param>
