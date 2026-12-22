@@ -44,7 +44,7 @@ public sealed class WizDeviceRelocator
     /// <returns>
     /// A task whose result is the device at its new address, or null when it has no MAC address, wasn't
     /// found, or answered from the address it already had. The new address is normally saved and
-    /// reported through <see cref="Relocated"/>; it is neither when the saved record changed meanwhile
+    /// reported through <see cref="Relocated"/>; it is neither when the saved record changed or was removed meanwhile
     /// or another entry has that address, and not saved if the file can't be written.
     /// </returns>
     public async Task<WizDevice?> RelocateAsync(WizDevice device, CancellationToken cancellationToken)
@@ -101,6 +101,7 @@ public sealed class WizDeviceRelocator
                 var index = config.Devices.FindIndex(d => d.Id == moved.Id);
                 if (index < 0)
                 {
+                    allowed = false;
                     return false;
                 }
 

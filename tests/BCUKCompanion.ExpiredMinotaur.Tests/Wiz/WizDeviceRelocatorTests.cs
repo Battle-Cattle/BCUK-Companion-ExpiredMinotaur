@@ -195,9 +195,13 @@ public sealed class WizDeviceRelocatorTests : IDisposable
         var device = new WizDevice(Guid.NewGuid(), "Gone", "192.168.1.20", WizDeviceType.Light, true, true, true, Mac);
         store.Save(new ActionsConfig());
         answering.Add(new WizDiscoveredDevice("192.168.1.45", "ESP25_SHRGB_01", Mac));
+        var relocator = Relocator();
+        var reported = 0;
+        relocator.Relocated += (_, _) => reported++;
 
-        Assert.Equal("192.168.1.45", (await Relocator().RelocateAsync(device, CancellationToken.None))?.IpAddress);
+        Assert.Equal("192.168.1.45", (await relocator.RelocateAsync(device, CancellationToken.None))?.IpAddress);
         Assert.Empty(store.Load().Devices);
+        Assert.Equal(0, reported);
     }
 
     [Fact]
