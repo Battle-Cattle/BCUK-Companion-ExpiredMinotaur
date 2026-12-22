@@ -56,11 +56,23 @@ public sealed class WizClientParsingTests
         Assert.Equal(new WizDiscoveredDevice("192.168.1.20", "ESP25_SHRGB_01", "a8bb50112233"), device);
     }
 
+    [Fact]
+    public void ParseDiscoveryReply_KeepsOnlyTheHexDigitsOfTheMac()
+    {
+        var device = WizClient.ParseDiscoveryReply(
+            "192.168.1.20", System.Text.Encoding.UTF8.GetBytes("""{"result":{"mac":"A8:BB:50:11:22:33\n","moduleName":"ESP25_SHRGB_01"}}"""));
+
+        Assert.Equal("A8BB50112233", device?.MacAddress);
+    }
+
     [Theory]
     [InlineData("""{"result":{"moduleName":"ESP25_SHRGB_01"}}""", "ESP25_SHRGB_01")]
     [InlineData("""{"result":{"moduleName":"ESP25_SHRGB_01","mac":42}}""", "ESP25_SHRGB_01")]
     [InlineData("""{"result":{"moduleName":"ESP25_SHRGB_01","mac":""}}""", "ESP25_SHRGB_01")]
     [InlineData("""{"result":{"moduleName":"ESP25_SHRGB_01","mac":"--"}}""", "ESP25_SHRGB_01")]
+    [InlineData("""{"result":{"moduleName":"ESP25_SHRGB_01","mac":"a8bb5011223"}}""", "ESP25_SHRGB_01")]
+    [InlineData("""{"result":{"moduleName":"ESP25_SHRGB_01","mac":"a8bb5011223g"}}""", "ESP25_SHRGB_01")]
+    [InlineData("""{"result":{"moduleName":"ESP25_SHRGB_01","mac":"a8bb50112233\nChoose Yes"}}""", "ESP25_SHRGB_01")]
     [InlineData("""{"result":{"mac":"a8bb50112233"}}""", null)]
     [InlineData("""{"error":{}}""", null)]
     [InlineData("not json", null)]

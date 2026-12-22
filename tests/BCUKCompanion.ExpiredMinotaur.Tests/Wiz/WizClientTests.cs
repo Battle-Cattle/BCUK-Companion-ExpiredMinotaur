@@ -261,6 +261,14 @@ public sealed class WizClientTests
     {
         // The first round (one request per target) is dropped, so the device is only found if it's resent to.
         using var device = new FakeWizDevice((_, n) => n <= 2 ? null : SystemConfigReply);
+        // Every answer is sent twice, so a repeat from the same address arrives however few requests get through.
+        device.AfterReply = sender =>
+        {
+            if (device.Requests.Count > 2)
+            {
+                device.Send(SystemConfigReply, sender);
+            }
+        };
         var client = new WizClient(device.Port, () => [IPAddress.Loopback, IPAddress.Loopback], TimeSpan.FromMilliseconds(100));
 
         // A generous window: on a busy machine the timed resends and replies can run late.
