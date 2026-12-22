@@ -22,33 +22,38 @@ internal static class TreadmillSelection
     /// <returns>The machine, a request to ask, or the reason for neither.</returns>
     public static TreadmillChoice Select(IReadOnlyList<FitnessMachine> found, ulong? remembered, bool canAsk, bool unreadable = false)
     {
-        if (found.FirstOrDefault(m => m.Address == remembered) is { } known)
+        // A lone machine is only assumed to be the user's when nothing at all is remembered.
+        var machine = found.FirstOrDefault(m => m.Address == remembered)
+            ?? (remembered is null && !unreadable && found.Count == 1 ? found[0] : null);
+        if (machine is not null)
         {
-            return new(known, false, null);
+            return new(machine, false, null);
         }
 
-        if (found.Count == 0)
-        {
-            return new(null, false, "No fitness machine found. Is it powered on and in range?");
-        }
+        return found.Count > 0 && canAsk
+            ? new(null, true, null)
+            : new(null, false, Problem(found.Count, remembered, unreadable));
+    }
 
-        if (remembered is null && !unreadable && found.Count == 1)
+    /// <summary>Why there's no machine to use and no one to ask.</summary>
+    /// <param name="foundCount">How many machines the scan heard.</param>
+    /// <param name="remembered">The address of the machine used last, or null.</param>
+    /// <param name="unreadable">Whether a machine is remembered but its address couldn't be read.</param>
+    /// <returns>The status line.</returns>
+    private static string Problem(int foundCount, ulong? remembered, bool unreadable)
+    {
+        if (foundCount == 0)
         {
-            return new(found[0], false, null);
-        }
-
-        if (canAsk)
-        {
-            return new(null, true, null);
+            return "No fitness machine found. Is it powered on and in range?";
         }
 
         if (unreadable)
         {
-            return new(null, false, "Couldn't read which treadmill is yours. Click Connect Treadmill to choose it.");
+            return "Couldn't read which treadmill is yours. Click Connect Treadmill to choose it.";
         }
 
-        return new(null, false, remembered is null
+        return remembered is null
             ? "Several fitness machines found. Click Connect Treadmill to choose one."
-            : "Your treadmill wasn't found. Click Connect Treadmill to use a different one.");
+            : "Your treadmill wasn't found. Click Connect Treadmill to use a different one.";
     }
 }

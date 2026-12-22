@@ -271,7 +271,7 @@ public class FtmsDevice : ITreadmillDevice
         byte opcode = data[0];
         var controlPoint = ControlPoint;
         if (controlPoint == null)
-            return new ControlPointWriteResult(opcode, writeSucceeded: false, indicationReceived: false, resultCode: null);
+            return NotWritten(opcode);
 
         var tcs = new TaskCompletionSource<byte[]>();
         EventHandler<byte[]> handler = (s, resp) =>
@@ -282,16 +282,7 @@ public class FtmsDevice : ITreadmillDevice
         ControlPointIndicationReceived += handler;
         try
         {
-            if (!await Bounded(controlPoint.WriteAsync(data, controlPoint.SupportsWriteWithResponse)))
-                return new ControlPointWriteResult(opcode, writeSucceeded: false, indicationReceived: false, resultCode: null);
-
-            var winner = await Task.WhenAny(tcs.Task, Task.Delay(indicationTimeout));
-            if (winner == tcs.Task)
-            {
-                byte[] resp = tcs.Task.Result;
-                return new ControlPointWriteResult(opcode, writeSucceeded: true, indicationReceived: true, resultCode: resp[2]);
-            }
-            return new ControlPointWriteResult(opcode, writeSucceeded: true, indicationReceived: false, resultCode: null);
+            return await SendAsync(controlPoint, data, tcs.Task);
         }
         catch (TimeoutException)
         {
@@ -299,17 +290,38 @@ public class FtmsDevice : ITreadmillDevice
             // command's, so drop the link rather than send anything more over it.
             ReleaseCurrentDevice();
             ConnectionLost?.Invoke(this, EventArgs.Empty);
-            return new ControlPointWriteResult(opcode, writeSucceeded: false, indicationReceived: false, resultCode: null) { TimedOut = true };
+            return NotWritten(opcode) with { TimedOut = true };
         }
         catch (Exception)
         {
-            return new ControlPointWriteResult(opcode, writeSucceeded: false, indicationReceived: false, resultCode: null);
+            return NotWritten(opcode);
         }
         finally
         {
             ControlPointIndicationReceived -= handler;
         }
     }
+
+    /// <summary>Writes to the Control Point and waits for the treadmill's indication.</summary>
+    /// <param name="controlPoint">The Control Point characteristic.</param>
+    /// <param name="data">The opcode followed by its parameters.</param>
+    /// <param name="indication">Completes with the matching indication.</param>
+    /// <returns>A task completing with what happened; it throws <see cref="TimeoutException"/> if the write never finishes.</returns>
+    private async Task<ControlPointWriteResult> SendAsync(IGattCharacteristicPort controlPoint, byte[] data, Task<byte[]> indication)
+    {
+        if (!await Bounded(controlPoint.WriteAsync(data, controlPoint.SupportsWriteWithResponse)))
+            return NotWritten(data[0]);
+
+        var answered = await Task.WhenAny(indication, Task.Delay(indicationTimeout)) == indication;
+        return new ControlPointWriteResult(
+            data[0], writeSucceeded: true, indicationReceived: answered, resultCode: answered ? indication.Result[2] : null);
+    }
+
+    /// <summary>The result for a write that didn't go out.</summary>
+    /// <param name="opcode">The opcode.</param>
+    /// <returns>A failed result with no indication.</returns>
+    private static ControlPointWriteResult NotWritten(byte opcode) =>
+        new(opcode, writeSucceeded: false, indicationReceived: false, resultCode: null);
 
     /// <summary>Whether a Control Point indication answers a write of <paramref name="opcode"/>.</summary>
     /// <param name="indication">The indication's bytes: response code, echoed opcode, result code.</param>

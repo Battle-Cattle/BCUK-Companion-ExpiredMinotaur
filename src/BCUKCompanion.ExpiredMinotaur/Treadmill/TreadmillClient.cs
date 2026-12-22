@@ -196,6 +196,34 @@ public sealed class TreadmillClient : IDisposable
         return true;
     }
 
+    /// <summary>
+    /// Whether a connect may go ahead, checked under the client's lock. A user's connect also lifts the
+    /// hold <see cref="ForgetTreadmillAsync"/> puts on unattended ones.
+    /// </summary>
+    /// <param name="userAsked">Whether the user asked for this connect and can be asked about it.</param>
+    /// <returns>False once disposed, while already connected, or for an unattended connect after Forget.</returns>
+    private bool MayConnect(bool userAsked)
+    {
+        if (Volatile.Read(ref disposed) != 0)
+        {
+            return false;
+        }
+
+        if (IsConnected)
+        {
+            // FtmsDevice.ConnectAsync tears down the active BLE connection (via
+            // ReleaseCurrentDevice) before establishing a new one — if that new attempt
+            // then failed, this class would be left reporting IsConnected == true against
+            // a device that's no longer actually connected. Reject the reconnect outright
+            // rather than risk that; callers must Disconnect first.
+            RaiseStatus("Already connected.");
+            return false;
+        }
+
+        forgotten &= !userAsked;
+        return !forgotten;
+    }
+
     /// <summary>Does <see cref="ConnectAsync(CancellationToken)"/>'s work while holding the client's lock.</summary>
     /// <param name="choose">Asks the user which machine to use, or null.</param>
     /// <param name="cancellationToken">Cancels the scan and the wait for the first speed reading.</param>
@@ -210,27 +238,7 @@ public sealed class TreadmillClient : IDisposable
         await writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (Volatile.Read(ref disposed) != 0)
-            {
-                return null;
-            }
-
-            if (IsConnected)
-            {
-                // FtmsDevice.ConnectAsync tears down the active BLE connection (via
-                // ReleaseCurrentDevice) before establishing a new one — if that new attempt
-                // then failed, this class would be left reporting IsConnected == true against
-                // a device that's no longer actually connected. Reject the reconnect outright
-                // rather than risk that; callers must Disconnect first.
-                RaiseStatus("Already connected.");
-                return null;
-            }
-
-            if (choose is not null)
-            {
-                forgotten = false;
-            }
-            else if (forgotten)
+            if (!MayConnect(userAsked: choose is not null))
             {
                 return null;
             }
