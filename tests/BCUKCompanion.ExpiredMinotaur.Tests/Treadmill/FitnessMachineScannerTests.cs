@@ -174,4 +174,16 @@ public sealed class FitnessMachineScannerTests
 
         Assert.Equal(1UL, Assert.Single(await scan).Address);
     }
+
+    [Fact]
+    public async Task CancellingWhileStoppingKeepsTheResult()
+    {
+        using var cts = new CancellationTokenSource();
+        watcher.OnStop = cts.Cancel;
+        var scan = scanner.ScanAsync(TimeSpan.FromSeconds(10), cancellationToken: cts.Token);
+
+        watcher.Send(new BleAdvertisement(1, [FtmsConstants.FitnessMachineService]));
+
+        Assert.Single(await scan);
+    }
 }

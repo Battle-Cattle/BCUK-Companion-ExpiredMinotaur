@@ -137,6 +137,8 @@ internal sealed class FakeAdvertisementWatcher : IAdvertisementWatcher
     // An advertisement delivered while the watcher is stopping, as the radio can.
     public BleAdvertisement? SentOnStop { get; set; }
 
+    public Action? OnStop { get; set; }
+
     public bool HasListeners => Received is not null;
 
     public event EventHandler<BleAdvertisement>? Received;
@@ -155,6 +157,7 @@ internal sealed class FakeAdvertisementWatcher : IAdvertisementWatcher
     public void Stop()
     {
         Stopped = true;
+        OnStop?.Invoke();
         if (SentOnStop is not null)
         {
             Send(SentOnStop);
