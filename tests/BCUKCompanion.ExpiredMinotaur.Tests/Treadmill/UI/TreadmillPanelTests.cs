@@ -110,7 +110,8 @@ public sealed class TreadmillPanelTests
             WpfTest.Click(panel, "Disconnect Treadmill");
 
             await WpfTest.WaitUntil(() => WpfTest.Button(panel, "Connect Treadmill").IsEnabled);
-            await Task.Delay(100);
+            // Runs only once the queued chooser request has.
+            await panel.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
             Assert.Equal(0, shown);
             panel.Detach();
         });

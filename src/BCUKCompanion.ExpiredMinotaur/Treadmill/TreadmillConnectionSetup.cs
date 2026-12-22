@@ -21,6 +21,7 @@ internal sealed class TreadmillConnectionSetup
     private readonly TimeProvider timeProvider;
     private readonly Action<string> reportStatus;
     private readonly TreadmillDeviceMemory memory;
+    private ulong? lastConnected;
 
     /// <summary>Creates the connect steps over the given parts.</summary>
     /// <param name="scanner">Finds the treadmill's Bluetooth address.</param>
@@ -87,6 +88,7 @@ internal sealed class TreadmillConnectionSetup
                 memory.Remember(machine.Address);
             }
 
+            lastConnected = machine.Address;
             ConnectedName = machine.Name;
             return controlPointService;
         }
@@ -113,14 +115,17 @@ internal sealed class TreadmillConnectionSetup
         Func<IReadOnlyList<FitnessMachine>, Task<FitnessMachine?>>? choose, CancellationToken cancellationToken)
     {
         reportStatus("Scanning...");
-        var found = await scanner.ScanAsync(ScanTimeout, memory.Address, cancellationToken).ConfigureAwait(false);
+
+        // With nothing saved, an automatic reconnect still returns only to this session's treadmill.
+        var preferred = memory.Address ?? (choose is null ? lastConnected : null);
+        var found = await scanner.ScanAsync(ScanTimeout, preferred, cancellationToken).ConfigureAwait(false);
         if (cancellationToken.IsCancellationRequested)
         {
             reportStatus("Connect cancelled.");
             return null;
         }
 
-        var choice = TreadmillSelection.Select(found, memory.Address, choose is not null, memory.IsUnreadable);
+        var choice = TreadmillSelection.Select(found, preferred, choose is not null, memory.IsUnreadable);
         var machine = choice.Ask && choose is not null ? await AskAsync(choose, found, cancellationToken).ConfigureAwait(false) : choice.Machine;
         if (machine is null)
         {

@@ -934,4 +934,31 @@ public sealed class TreadmillClientTests : IDisposable
 
         Assert.Equal(seeded + 1.0, client.TargetSpeedKmh, 6);
     }
+
+    [Fact]
+    public async Task AReportFromAnAbandonedDevice_IsIgnored()
+    {
+        var abandoned = Device;
+        abandoned.ConnectSucceeds = false;
+        Assert.False(await client.ConnectAsync());
+
+        abandoned.ReportSpeed(9.0);
+
+        Assert.Equal(0, client.CurrentSpeedKmh);
+    }
+
+    [Fact]
+    public async Task AnAutomaticReconnect_ReturnsOnlyToTheTreadmillOfThisSession()
+    {
+        await ConnectAsync();
+        await client.DisconnectAsync();
+        watcher.OnStart.Clear();
+        watcher.OnStart.Add(new BleAdvertisement(Address + 1, [FtmsConstants.FitnessMachineService]));
+
+        var reconnecting = client.ConnectAsync();
+        time.Advance(TimeSpan.FromSeconds(30));
+
+        Assert.False(await reconnecting.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Empty(Device.ConnectedAddresses);
+    }
 }

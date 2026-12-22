@@ -179,7 +179,14 @@ public sealed class TreadmillClient : IDisposable
         // Without this the client kept reporting itself connected after the treadmill was powered
         // off or went out of range: every nudge failed until the user clicked Disconnect then Connect.
         attachedDevice.ConnectionLost += (_, _) => _ = DisconnectAsync(attachedDevice, "Treadmill disconnected (powered off or out of range). Click Connect to reconnect.");
-        attachedDevice.TreadmillDataReceived += (_, data) => OnTreadmillData(data);
+        attachedDevice.TreadmillDataReceived += (_, data) =>
+        {
+            // A report still arriving from an abandoned device mustn't seed its successor.
+            if (ReferenceEquals(devices.Current, attachedDevice))
+            {
+                OnTreadmillData(data);
+            }
+        };
     }
 
     /// <summary>Takes in a Treadmill Data notification, recording the belt speed if it carries one.</summary>
