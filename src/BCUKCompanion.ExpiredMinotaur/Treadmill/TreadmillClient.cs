@@ -101,15 +101,21 @@ public sealed class TreadmillClient : IDisposable
     private readonly TreadmillDeviceMemory memory;
 
     /// <summary>Whether a particular treadmill is remembered, and so the only one reconnected to automatically.</summary>
-    public bool HasRememberedTreadmill => memory.Address is not null;
+    public bool HasRememberedTreadmill => memory.Address is not null || memory.IsUnreadable;
+
+    // Set by ForgetTreadmillAsync until the user next clicks Connect, so a reconnect already queued
+    // behind it can't pick up a treadmill and remember it again.
+    private volatile bool forgotten;
 
     /// <summary>Disconnects, stopping any automatic reconnecting, and forgets the treadmill.</summary>
     /// <returns>A task that completes once it's forgotten.</returns>
     public async Task ForgetTreadmillAsync()
     {
+        forgotten = true;
         await DisconnectAsync().ConfigureAwait(false);
-        memory.Forget();
-        RaiseStatus("Treadmill forgotten. Click Connect Treadmill to find one.");
+        RaiseStatus(memory.Forget()
+            ? "Treadmill forgotten. Click Connect Treadmill to find one."
+            : "Disconnected, but the treadmill couldn't be forgotten. Try Forget Treadmill again.");
     }
 
     /// <summary>Creates a disconnected client over other parts, so tests can stand in for the treadmill and the clock.</summary>
@@ -220,6 +226,15 @@ public sealed class TreadmillClient : IDisposable
                 return null;
             }
 
+            if (choose is not null)
+            {
+                forgotten = false;
+            }
+            else if (forgotten)
+            {
+                return null;
+            }
+
             var service = await setup.RunAsync(devices.Current, cancellationToken, choose).ConfigureAwait(false);
             if (service is null)
             {
@@ -243,7 +258,9 @@ public sealed class TreadmillClient : IDisposable
             }
 
             followTimer.Change(FollowInterval, FollowInterval);
-            var warnings = devices.Current.LastConnectWarnings;
+            IReadOnlyList<string> warnings = memory.SaveFailed
+                ? [.. devices.Current.LastConnectWarnings, "Couldn't save which treadmill this is, so it may not be remembered next time."]
+                : devices.Current.LastConnectWarnings;
             var connected = setup.ConnectedName.Length > 0 ? $"Connected to {setup.ConnectedName}." : "Connected.";
             RaiseStatus(warnings.Count > 0 ? $"{connected} WARNING: {string.Join(" | ", warnings)}" : connected);
             return connectedSequence;

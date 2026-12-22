@@ -121,5 +121,44 @@ public sealed class TreadmillPanelTests
             panel.Detach();
         });
     }
-}
 
+    [SkippableFact]
+    public void Connect_WhoseWindowClosedDuringTheScan_ShowsNoChooser()
+    {
+        WindowsOnly.Skip();
+        var time = new FakeTimeProvider();
+        var watcher = new FakeAdvertisementWatcher();
+        watcher.OnStart.Add(new BleAdvertisement(1, [FtmsConstants.FitnessMachineService]));
+        watcher.OnStart.Add(new BleAdvertisement(2, [FtmsConstants.FitnessMachineService]));
+        var devices = new List<FakeTreadmillDevice>();
+        using var client = new TreadmillClient(
+            new FitnessMachineScanner(() => watcher, time, TimeSpan.FromSeconds(3)),
+            () =>
+            {
+                var device = new FakeTreadmillDevice();
+                devices.Add(device);
+                return device;
+            },
+            time);
+        var statuses = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        client.StatusChanged += (_, message) => statuses.Enqueue(message);
+        WpfTest.Run(async () =>
+        {
+            var panel = new TreadmillPanel(client);
+            var shown = 0;
+            panel.ShowDialogWindow = _ =>
+            {
+                shown++;
+                return false;
+            };
+
+            WpfTest.Click(panel, "Connect Treadmill");
+            panel.Detach();
+            time.Advance(TimeSpan.FromSeconds(3));
+
+            await WpfTest.WaitUntil(() => statuses.Contains("Connect cancelled."));
+            Assert.Equal(0, shown);
+            Assert.Empty(devices[0].ConnectedAddresses);
+        });
+    }
+}

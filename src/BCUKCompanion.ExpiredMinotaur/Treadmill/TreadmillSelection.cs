@@ -13,13 +13,14 @@ internal static class TreadmillSelection
 {
     /// <summary>
     /// The remembered machine whenever it was heard. Otherwise a lone machine is used only when none is
-    /// remembered; anything else needs the user, who isn't there for an automatic reconnect.
+    /// remembered (and not merely unreadable); anything else needs the user, who isn't there for an automatic reconnect.
     /// </summary>
     /// <param name="found">The machines the scan heard.</param>
     /// <param name="remembered">The address of the machine used last, or null.</param>
     /// <param name="canAsk">Whether the user clicked Connect and can be asked to choose.</param>
+    /// <param name="unreadable">Whether a machine is remembered but its address couldn't be read.</param>
     /// <returns>The machine, a request to ask, or the reason for neither.</returns>
-    public static TreadmillChoice Select(IReadOnlyList<FitnessMachine> found, ulong? remembered, bool canAsk)
+    public static TreadmillChoice Select(IReadOnlyList<FitnessMachine> found, ulong? remembered, bool canAsk, bool unreadable = false)
     {
         if (found.FirstOrDefault(m => m.Address == remembered) is { } known)
         {
@@ -31,7 +32,7 @@ internal static class TreadmillSelection
             return new(null, false, "No fitness machine found. Is it powered on and in range?");
         }
 
-        if (remembered is null && found.Count == 1)
+        if (remembered is null && !unreadable && found.Count == 1)
         {
             return new(found[0], false, null);
         }
@@ -39,6 +40,11 @@ internal static class TreadmillSelection
         if (canAsk)
         {
             return new(null, true, null);
+        }
+
+        if (unreadable)
+        {
+            return new(null, false, "Couldn't read which treadmill is yours. Click Connect Treadmill to choose it.");
         }
 
         return new(null, false, remembered is null

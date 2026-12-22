@@ -107,14 +107,32 @@ internal sealed class TreadmillConnectionSetup
             return null;
         }
 
-        var choice = TreadmillSelection.Select(found, memory.Address, choose is not null);
-        var machine = choice.Ask && choose is not null ? await choose(found).ConfigureAwait(false) : choice.Machine;
+        var choice = TreadmillSelection.Select(found, memory.Address, choose is not null, memory.IsUnreadable);
+        var machine = choice.Ask && choose is not null ? await AskAsync(choose, found, cancellationToken).ConfigureAwait(false) : choice.Machine;
         if (machine is null)
         {
             reportStatus(choice.Problem ?? "Connect cancelled.");
         }
 
         return machine;
+    }
+
+    /// <summary>Asks the user which machine to use, without waiting on them once the connect is cancelled.</summary>
+    /// <param name="choose">Asks the user.</param>
+    /// <param name="found">The machines to choose from.</param>
+    /// <param name="cancellationToken">Stops waiting; a later answer is ignored.</param>
+    /// <returns>A task completing with the chosen machine, or null if none was chosen or the connect was cancelled.</returns>
+    private static async Task<FitnessMachine?> AskAsync(
+        Func<IReadOnlyList<FitnessMachine>, Task<FitnessMachine?>> choose, IReadOnlyList<FitnessMachine> found, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await choose(found).WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
     }
 
     /// <summary>
@@ -148,6 +166,11 @@ internal sealed class TreadmillConnectionSetup
     {
         reportStatus("Requesting control...");
         var controlResult = await controlPointService.RequestControlAsync().ConfigureAwait(false);
+        if (controlResult.TimedOut)
+        {
+            throw new TimeoutException("The treadmill didn't accept the control request in time.");
+        }
+
         if (!controlResult.Accepted)
         {
             reportStatus($"Connected, but control request failed: {controlResult}");

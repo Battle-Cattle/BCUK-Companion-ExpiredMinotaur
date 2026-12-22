@@ -58,12 +58,16 @@ public sealed class TreadmillPanel : StackPanel
         Children.Add(speedText);
     }
 
+    // A connect can outlive its window, which then can't own the chooser.
+    private bool detached;
+
     /// <summary>Shows the machine chooser modally (true for OK); tests replace it.</summary>
     internal Func<Window, bool?> ShowDialogWindow { get; set; } = window => window.ShowDialog();
 
     /// <summary>Stops the speed timer and stops listening to the treadmill's status messages.</summary>
     public void Detach()
     {
+        detached = true;
         speedTimer.Stop();
         treadmillClient.StatusChanged -= OnStatusChanged;
     }
@@ -81,10 +85,15 @@ public sealed class TreadmillPanel : StackPanel
 
     /// <summary>Asks, on the UI thread, which of the machines found to use.</summary>
     /// <param name="machines">The machines the scan heard.</param>
-    /// <returns>A task completing with the chosen one, or null if the dialog was cancelled.</returns>
+    /// <returns>A task completing with the chosen one, or null if the dialog was cancelled or the panel's window has closed.</returns>
     private Task<FitnessMachine?> ChooseAsync(IReadOnlyList<FitnessMachine> machines) =>
         Dispatcher.InvokeAsync(() =>
         {
+            if (detached)
+            {
+                return null;
+            }
+
             var dialog = new FitnessMachineDialog(machines) { Owner = Window.GetWindow(this) };
             return ShowDialogWindow(dialog) == true ? dialog.Result : null;
         }).Task;

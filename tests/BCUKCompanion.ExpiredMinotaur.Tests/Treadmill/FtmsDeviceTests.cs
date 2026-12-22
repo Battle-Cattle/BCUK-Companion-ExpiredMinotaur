@@ -31,13 +31,20 @@ public sealed class FtmsDeviceTests
             return Task.FromResult(SubscribeFailure);
         }
 
+        public bool Stalls { get; set; }
+
         public Task<bool> WriteAsync(byte[] data, bool withResponse)
         {
             Writes.Add((data, withResponse));
+            if (Stalls)
+            {
+                return new TaskCompletionSource<bool>().Task;
+            }
+
             return Task.FromResult(OnWrite(data));
         }
 
-        public Task<byte[]?> ReadAsync() => Task.FromResult(OnRead());
+        public Task<byte[]?> ReadAsync() => Stalls ? new TaskCompletionSource<byte[]?>().Task : Task.FromResult(OnRead());
 
         public void Detach()
         {
@@ -89,11 +96,14 @@ public sealed class FtmsDeviceTests
 
         public List<ulong> Addresses { get; } = [];
 
+        public CancellationToken Token { get; private set; }
+
         public TaskCompletionSource<(IBleLink?, string?)>? Stall { get; set; }
 
-        public Task<(IBleLink? Link, string? Failure)> ConnectAsync(ulong bluetoothAddress)
+        public Task<(IBleLink? Link, string? Failure)> ConnectAsync(ulong bluetoothAddress, CancellationToken cancellationToken = default)
         {
             Addresses.Add(bluetoothAddress);
+            Token = cancellationToken;
             if (Stall is not null)
             {
                 return Stall.Task;
@@ -140,6 +150,7 @@ public sealed class FtmsDeviceTests
         Assert.False(await quick.ConnectAsync(42));
         Assert.StartsWith("Connect failed:", Assert.Single(quick.LastConnectWarnings));
 
+        Assert.True(connector.Token.IsCancellationRequested);
         connector.Stall.SetResult((connector.Link, null));
         for (var i = 0; i < 500 && !connector.Link.Disposed; i++)
         {
@@ -399,5 +410,32 @@ public sealed class FtmsDeviceTests
     public void IsResponseTo_MatchesOnlyAResponseToTheOpcode(byte[] indication, bool expected)
     {
         Assert.Equal(expected, FtmsDevice.IsResponseTo(indication, FtmsConstants.Opcode.SetTargetSpeed));
+    }
+
+    [Fact]
+    public async Task WriteControlPoint_ThatNeverFinishes_DropsTheLink()
+    {
+        var quick = new FtmsDevice(connector, TimeSpan.FromMilliseconds(200), TimeSpan.FromMilliseconds(50));
+        Assert.True(await quick.ConnectAsync(42));
+        ControlPoint.Stalls = true;
+        var lost = 0;
+        quick.ConnectionLost += (_, _) => lost++;
+
+        var result = await quick.WriteControlPointAndAwaitAsync([FtmsConstants.Opcode.RequestControl]);
+
+        Assert.True(result.TimedOut);
+        Assert.False(result.Accepted);
+        Assert.Equal(1, lost);
+        Assert.True(connector.Link.Disposed);
+    }
+
+    [Fact]
+    public async Task ReadSupportedSpeedRange_ThatNeverFinishes_Throws()
+    {
+        var quick = new FtmsDevice(connector, TimeSpan.FromMilliseconds(200), TimeSpan.FromMilliseconds(50));
+        Assert.True(await quick.ConnectAsync(42));
+        connector.Link[FtmsConstants.SupportedSpeedRange].Stalls = true;
+
+        await Assert.ThrowsAsync<TimeoutException>(quick.ReadSupportedSpeedRangeAsync);
     }
 }

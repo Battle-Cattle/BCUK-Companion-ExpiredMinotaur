@@ -61,13 +61,16 @@ public sealed class FitnessMachineScanner
         private readonly CancellationTokenSource timers = new();
         private bool finished;
 
+        // Read before the watcher starts: a callback can outlive the scan, and the source is disposed with it.
+        private CancellationToken timerToken;
+
         /// <summary>Starts listening.</summary>
         /// <param name="timeout">The longest to scan for.</param>
         /// <param name="cancellationToken">Ends the scan with nothing.</param>
         /// <returns>A task completing with the machines heard.</returns>
         public Task<IReadOnlyList<FitnessMachine>> RunAsync(TimeSpan timeout, CancellationToken cancellationToken)
         {
-            var timerToken = timers.Token;
+            timerToken = timers.Token;
             watcher.Received += OnReceived;
             watcher.Start();
             var registration = cancellationToken.Register(() => Finish(cancelled: true));
@@ -159,7 +162,7 @@ public sealed class FitnessMachineScanner
             }
             else
             {
-                FinishAfter(settleWindow, timers.Token);
+                FinishAfter(settleWindow, timerToken);
             }
         }
 

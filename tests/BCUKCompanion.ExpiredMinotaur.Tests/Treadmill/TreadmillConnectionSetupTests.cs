@@ -189,4 +189,36 @@ public sealed class TreadmillConnectionSetupTests
         Assert.Equal(5.0, speed.CurrentSpeedKmh);
         Assert.Equal(0, speed.TargetSpeedKmh);
     }
+
+    [Fact]
+    public async Task RunAsync_CancelledWhileChoosing_StopsWaiting()
+    {
+        watcher.OnStart.Add(new BleAdvertisement(2, [FtmsConstants.FitnessMachineService]));
+        memory.Remember(3);
+        using var cts = new CancellationTokenSource();
+        var asked = new TaskCompletionSource();
+
+        var run = setup.RunAsync(device, cts.Token, _ =>
+        {
+            asked.SetResult();
+            return new TaskCompletionSource<FitnessMachine?>().Task;
+        });
+        time.Advance(TreadmillConnectionSetup.ScanTimeout);
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        cts.Cancel();
+
+        Assert.Null(await run.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Empty(device.ConnectedAddresses);
+        Assert.Equal("Connect cancelled.", statuses.Last());
+    }
+
+    [Fact]
+    public async Task RunAsync_FailsWhenTheControlRequestNeverFinishes()
+    {
+        device.Answer(() => new ControlPointWriteResult(FtmsConstants.Opcode.RequestControl, false, false, null) { TimedOut = true });
+
+        await Assert.ThrowsAsync<TimeoutException>(() => setup.RunAsync(device, CancellationToken.None));
+
+        Assert.Null(memory.Address);
+    }
 }

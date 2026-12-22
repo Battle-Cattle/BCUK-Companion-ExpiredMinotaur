@@ -78,8 +78,9 @@ public interface IBleConnector
 {
     /// <summary>Connects to the device and finds its Fitness Machine service.</summary>
     /// <param name="bluetoothAddress">The device's 48-bit Bluetooth address.</param>
+    /// <param name="cancellationToken">Abandons the attempt, releasing whatever was opened so far.</param>
     /// <returns>A task completing with the link, or with null and the reason it failed.</returns>
-    Task<(IBleLink? Link, string? Failure)> ConnectAsync(ulong bluetoothAddress);
+    Task<(IBleLink? Link, string? Failure)> ConnectAsync(ulong bluetoothAddress, CancellationToken cancellationToken = default);
 }
 
 /// <summary>One BLE advertisement: who sent it and which services it lists.</summary>

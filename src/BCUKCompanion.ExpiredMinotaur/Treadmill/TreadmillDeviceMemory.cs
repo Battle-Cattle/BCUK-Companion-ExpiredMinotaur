@@ -18,58 +18,82 @@ internal sealed class TreadmillDeviceMemory
         Address = Read();
     }
 
-    /// <summary>The remembered address, or null when there is none.</summary>
+    /// <summary>The remembered address, or null when there is none or it couldn't be read.</summary>
     public ulong? Address { get; private set; }
+
+    /// <summary>Whether something is remembered in the file but couldn't be read, so no machine can be assumed.</summary>
+    public bool IsUnreadable { get; private set; }
+
+    /// <summary>Whether the last <see cref="Remember"/> couldn't be saved, so it only lasts while the app runs.</summary>
+    public bool SaveFailed { get; private set; }
 
     /// <summary>Remembers a machine.</summary>
     /// <param name="address">Its Bluetooth address.</param>
     public void Remember(ulong address)
     {
         Address = address;
-        Write(path => AtomicFile.WriteAllText(path, address.ToString(CultureInfo.InvariantCulture)));
+        IsUnreadable = false;
+        SaveFailed = !TryWrite(path => AtomicFile.WriteAllText(path, address.ToString(CultureInfo.InvariantCulture)));
     }
 
     /// <summary>Forgets the machine, so the next connect starts afresh.</summary>
-    public void Forget()
+    /// <returns>False if the file couldn't be deleted, in which case the machine is still remembered.</returns>
+    public bool Forget()
     {
+        if (!TryWrite(File.Delete))
+        {
+            return false;
+        }
+
         Address = null;
-        Write(File.Delete);
+        IsUnreadable = false;
+        return true;
     }
 
-    /// <summary>Reads the file.</summary>
-    /// <returns>The address in it, or null when there's no readable one.</returns>
+    /// <summary>Reads the file, noting in <see cref="IsUnreadable"/> one that holds no readable address.</summary>
+    /// <returns>The address in it, or null.</returns>
     private ulong? Read()
     {
+        if (file is null || !File.Exists(file))
+        {
+            return null;
+        }
+
         try
         {
-            return file is not null && File.Exists(file)
-                && ulong.TryParse(File.ReadAllText(file), NumberStyles.None, CultureInfo.InvariantCulture, out var address)
-                ? address
-                : null;
+            if (ulong.TryParse(File.ReadAllText(file), NumberStyles.None, CultureInfo.InvariantCulture, out var address))
+            {
+                return address;
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Debug.WriteLine($"Couldn't read the remembered treadmill from '{file}': {ex.Message}");
-            return null;
         }
+
+        IsUnreadable = true;
+        return null;
     }
 
     /// <summary>Changes the file, if there is one.</summary>
     /// <param name="change">The change to make to the file at the given path.</param>
-    private void Write(Action<string> change)
+    /// <returns>False if it failed.</returns>
+    private bool TryWrite(Action<string> change)
     {
         if (file is null)
         {
-            return;
+            return true;
         }
 
         try
         {
             change(file);
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Debug.WriteLine($"Couldn't update the remembered treadmill in '{file}': {ex.Message}");
+            return false;
         }
     }
 }

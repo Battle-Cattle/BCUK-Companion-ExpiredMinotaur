@@ -28,6 +28,9 @@ public readonly struct ControlPointWriteResult
         ResultCode = resultCode;
     }
 
+    /// <summary>Whether the GATT write itself never finished, so the connection was dropped.</summary>
+    public bool TimedOut { get; init; }
+
     /// <summary>Whether the treadmill confirmed the command with <see cref="FtmsConstants.ResultSuccess"/>.</summary>
     public bool Accepted => IndicationReceived && ResultCode == FtmsConstants.ResultSuccess;
 
@@ -188,13 +191,16 @@ public class FtmsDevice : ITreadmillDevice
     /// <returns>A task completing with the connector's result.</returns>
     private async Task<(IBleLink? Link, string? Failure)> OpenLinkAsync(ulong bluetoothAddress, CancellationToken cancellationToken)
     {
-        var opening = connector.ConnectAsync(bluetoothAddress);
+        // Cancelled on giving up, so the connector releases a device it has only partly opened.
+        using var abandon = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var opening = connector.ConnectAsync(bluetoothAddress, abandon.Token);
         try
         {
             return await Bounded(opening, cancellationToken);
         }
         catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
         {
+            abandon.Cancel();
             _ = opening.ContinueWith(
                 late => late.Result.Link?.Dispose(), CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
             throw;
@@ -287,6 +293,14 @@ public class FtmsDevice : ITreadmillDevice
             }
             return new ControlPointWriteResult(opcode, writeSucceeded: true, indicationReceived: false, resultCode: null);
         }
+        catch (TimeoutException)
+        {
+            // The write may still reach the treadmill, and its reply can't be told apart from the next
+            // command's, so drop the link rather than send anything more over it.
+            ReleaseCurrentDevice();
+            ConnectionLost?.Invoke(this, EventArgs.Empty);
+            return new ControlPointWriteResult(opcode, writeSucceeded: false, indicationReceived: false, resultCode: null) { TimedOut = true };
+        }
         catch (Exception)
         {
             return new ControlPointWriteResult(opcode, writeSucceeded: false, indicationReceived: false, resultCode: null);
@@ -310,7 +324,11 @@ public class FtmsDevice : ITreadmillDevice
     /// spec section 4.4. Returns null if the characteristic is absent or
     /// unreadable — callers should fall back to a hardcoded default range.
     /// </summary>
-    /// <returns>A task completing with the minimum, maximum and increment in km/h, or null if the range couldn't be read.</returns>
+    /// <returns>
+    /// A task completing with the minimum, maximum and increment in km/h, or null if the range couldn't be read.
+    /// A read that never finishes throws <see cref="TimeoutException"/>: the defaults would be a guess about a
+    /// treadmill that may yet answer with tighter limits.
+    /// </returns>
     public async Task<(double MinKmh, double MaxKmh, double IncrementKmh)?> ReadSupportedSpeedRangeAsync()
     {
         var characteristic = SupportedSpeedRange;
@@ -321,7 +339,7 @@ public class FtmsDevice : ITreadmillDevice
             var bytes = await Bounded(characteristic.ReadAsync());
             return bytes is null ? null : ParseSupportedSpeedRange(bytes);
         }
-        catch (Exception)
+        catch (Exception ex) when (ex is not TimeoutException)
         {
             return null;
         }

@@ -45,6 +45,7 @@ public sealed class TreadmillSelectionTests
 
             File.WriteAllText(file, "connected");
             Assert.Null(new TreadmillDeviceMemory(file).Address);
+            Assert.True(new TreadmillDeviceMemory(file).IsUnreadable);
         }
         finally
         {
@@ -62,20 +63,31 @@ public sealed class TreadmillSelectionTests
             File.WriteAllText(file, "5");
             using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None))
             {
-                Assert.Null(new TreadmillDeviceMemory(file).Address);
+                Assert.True(new TreadmillDeviceMemory(file).IsUnreadable);
             }
 
             // A directory in the file's place can be neither replaced nor deleted.
             var memory = new TreadmillDeviceMemory(directory);
             memory.Remember(7);
             Assert.Equal(7UL, memory.Address);
-            memory.Forget();
-            Assert.Null(memory.Address);
+            Assert.True(memory.SaveFailed);
+            Assert.False(memory.Forget());
+            Assert.Equal(7UL, memory.Address);
         }
         finally
         {
             File.Delete(file);
             Directory.Delete(directory, recursive: true);
         }
+    }
+
+    [Fact]
+    public void Select_DoesNotAssumeAMachineWhenTheRememberedOneCantBeRead()
+    {
+        var unattended = TreadmillSelection.Select([Other], null, canAsk: false, unreadable: true);
+
+        Assert.Null(unattended.Machine);
+        Assert.StartsWith("Couldn't read", unattended.Problem);
+        Assert.True(TreadmillSelection.Select([Other], null, canAsk: true, unreadable: true).Ask);
     }
 }

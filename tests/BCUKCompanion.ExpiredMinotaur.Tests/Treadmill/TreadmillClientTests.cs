@@ -522,4 +522,45 @@ public sealed class TreadmillClientTests : IDisposable
 
         Assert.StartsWith("Treadmill Data parse error:", Assert.Single(statuses));
     }
+
+    [Fact]
+    public async Task ForgetTreadmillAsync_StopsAnUnattendedConnectUntilTheUserAsks()
+    {
+        await ConnectAsync();
+        await client.ForgetTreadmillAsync();
+
+        Assert.False(await client.ConnectAsync());
+        Assert.False(client.HasRememberedTreadmill);
+
+        Assert.True(await client.ConnectAsync(found => Task.FromResult<FitnessMachine?>(found[0])));
+        Assert.True(client.HasRememberedTreadmill);
+    }
+
+    [Fact]
+    public async Task TheUserIsToldWhenTheTreadmillCantBeSavedOrForgotten()
+    {
+        // A directory in the file's place can be neither written nor deleted.
+        var directory = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var memory = new TreadmillDeviceMemory(directory);
+            using var stuck = new TreadmillClient(
+                new FitnessMachineScanner(() => watcher, time),
+                () => new FakeTreadmillDevice { SpeedWhileReadingRange = 3.0 },
+                time,
+                memory);
+            stuck.StatusChanged += (_, message) => statuses.Enqueue(message);
+
+            Assert.True(await stuck.ConnectAsync());
+            Assert.Contains("Couldn't save which treadmill this is", statuses.Last());
+
+            await stuck.ForgetTreadmillAsync();
+            Assert.Contains("couldn't be forgotten", statuses.Last());
+            Assert.True(stuck.HasRememberedTreadmill);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
 }
