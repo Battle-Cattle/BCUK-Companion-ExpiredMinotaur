@@ -26,6 +26,9 @@ public sealed class FitnessMachineScanner
         this.settleWindow = settleWindow;
     }
 
+    /// <summary>Run by an advertisement callback once it has released the scan's lock, so a test can end the scan there.</summary>
+    internal Action? CallbackLeftGate { get; set; }
+
     /// <summary>
     /// Scans for devices advertising the Fitness Machine service. With no <paramref name="preferred"/>
     /// address it stops a settle window after the first one; with one, it stops as soon as that device
@@ -41,7 +44,7 @@ public sealed class FitnessMachineScanner
         // cancellation registration below gets the chance to end the scan.
         return cancellationToken.IsCancellationRequested
             ? Task.FromResult<IReadOnlyList<FitnessMachine>>([])
-            : new Scan(createWatcher(), timeProvider, settleWindow, preferred).RunAsync(timeout, cancellationToken);
+            : new Scan(createWatcher(), timeProvider, settleWindow, preferred, CallbackLeftGate).RunAsync(timeout, cancellationToken);
     }
 
     /// <summary>One scan: what it has heard, and ending it exactly once.</summary>
@@ -49,7 +52,9 @@ public sealed class FitnessMachineScanner
     /// <param name="timeProvider">The clock the timeout and settle window run on.</param>
     /// <param name="settleWindow">How long to keep listening after the first machine.</param>
     /// <param name="preferred">The address that ends the scan at once, or null.</param>
-    private sealed class Scan(IAdvertisementWatcher watcher, TimeProvider timeProvider, TimeSpan settleWindow, ulong? preferred)
+    /// <param name="callbackLeftGate">See <see cref="CallbackLeftGate"/>.</param>
+    private sealed class Scan(
+        IAdvertisementWatcher watcher, TimeProvider timeProvider, TimeSpan settleWindow, ulong? preferred, Action? callbackLeftGate)
     {
         private readonly TaskCompletionSource<IReadOnlyList<FitnessMachine>> completion = new();
         private readonly object gate = new();
@@ -75,14 +80,7 @@ public sealed class FitnessMachineScanner
             watcher.Start();
             var registration = cancellationToken.Register(() => Finish(cancelled: true));
             FinishAfter(timeout, timerToken);
-            _ = completion.Task.ContinueWith(
-                _ =>
-                {
-                    registration.Dispose();
-                    timers.Cancel();
-                    timers.Dispose();
-                },
-                TaskScheduler.Default);
+            _ = completion.Task.ContinueWith(_ => registration.Dispose(), TaskScheduler.Default);
             return completion.Task;
         }
 
@@ -110,6 +108,7 @@ public sealed class FitnessMachineScanner
                 isFirst = Note(advertisement, offersService);
             }
 
+            callbackLeftGate?.Invoke();
             if (offersService)
             {
                 EndOrSettle(advertisement.BluetoothAddress, isFirst);
@@ -191,6 +190,8 @@ public sealed class FitnessMachineScanner
             finally
             {
                 watcher.Received -= OnReceived;
+                timers.Cancel();
+                timers.Dispose();
                 completion.TrySetResult(found);
             }
         }

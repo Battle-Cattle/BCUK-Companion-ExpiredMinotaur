@@ -186,4 +186,16 @@ public sealed class FitnessMachineScannerTests
 
         Assert.Single(await scan);
     }
+
+    [Fact]
+    public async Task AScanEndingWhileACallbackIsStillRunningDoesNotThrowInIt()
+    {
+        using var cts = new CancellationTokenSource();
+        var racing = new FitnessMachineScanner(() => watcher, time, TimeSpan.FromSeconds(3)) { CallbackLeftGate = cts.Cancel };
+        var scan = racing.ScanAsync(TimeSpan.FromSeconds(10), cancellationToken: cts.Token);
+
+        watcher.Send(new BleAdvertisement(1, [FtmsConstants.FitnessMachineService]));
+
+        Assert.Empty(await scan);
+    }
 }
