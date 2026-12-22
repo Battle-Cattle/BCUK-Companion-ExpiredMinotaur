@@ -847,4 +847,20 @@ public sealed class TreadmillClientTests : IDisposable
         await disconnecting!;
         Assert.False(late.HasRememberedTreadmill);
     }
+
+    [Fact]
+    public async Task ATimedOutNudge_StillWarnsWhenAUsersDisconnectIsWaiting()
+    {
+        await ConnectAsync();
+        var write = new TaskCompletionSource<ControlPointWriteResult>();
+        Device.HeldWrite = write;
+        var nudging = client.NudgeSpeedAsync(0.5);
+        var disconnecting = client.DisconnectAsync();
+
+        write.SetResult(new ControlPointWriteResult(FtmsConstants.Opcode.SetTargetSpeed, false, false, null) { TimedOut = true });
+        await nudging;
+        await disconnecting;
+
+        Assert.Contains("may or may not have changed", statuses.Last());
+    }
 }

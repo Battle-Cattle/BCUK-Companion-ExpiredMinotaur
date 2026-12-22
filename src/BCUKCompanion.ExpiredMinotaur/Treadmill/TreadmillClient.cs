@@ -434,6 +434,12 @@ public sealed class TreadmillClient : IDisposable
             // would have run, leaving follow ticks running against a torn-down connection.
             followTimer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
 
+            // Read before the device is replaced: a user's Disconnect can get here before its drop does.
+            if (ReferenceEquals(devices.Current, unconfirmedWriteDevice))
+            {
+                status = $"Disconnected. {SpeedUnknown}";
+            }
+
             controlPointService = null;
             IsConnected = false;
             speed.OnDisconnected();
@@ -452,7 +458,7 @@ public sealed class TreadmillClient : IDisposable
             writeLock.Release();
         }
 
-        RaiseStatus(onlyDevice is not null && ReferenceEquals(onlyDevice, unconfirmedWriteDevice) ? $"Disconnected. {SpeedUnknown}" : status);
+        RaiseStatus(status);
         ConnectionChanged?.Invoke(this, change);
     }
 
