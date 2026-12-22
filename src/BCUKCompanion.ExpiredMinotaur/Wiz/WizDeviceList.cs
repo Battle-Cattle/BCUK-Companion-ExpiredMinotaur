@@ -231,6 +231,30 @@ internal static class WizDeviceList
             : null;
     }
 
+    /// <summary>The status line when a discovered device was added without its MAC address, because another entry has it.</summary>
+    public const string MacInUseMessage =
+        "Added without a MAC address that another device already has, so it can't be followed to a new address.";
+
+    /// <summary>
+    /// The candidates that can still be stored, checked just before asking about them: the list may have
+    /// gained a binding since discovery, and one MAC address is only offered to one entry.
+    /// </summary>
+    /// <param name="devices">The window's current device list.</param>
+    /// <param name="candidates">The candidates about to be asked about together.</param>
+    /// <returns>Those <see cref="WithConfirmedMac"/> would accept, keeping the first for each MAC address.</returns>
+    public static IReadOnlyList<WizMacCandidate> StillOfferable(IList<WizDevice> devices, IEnumerable<WizMacCandidate> candidates) =>
+        candidates
+            .Where(c => WithConfirmedMac(devices, c.Device) is not null)
+            .DistinctBy(c => NormalizeMac(c.Device.MacAddress)?.ToUpperInvariant())
+            .ToList();
+
+    /// <summary>A device about to be added, with its MAC address dropped if a saved entry already has it.</summary>
+    /// <param name="devices">The window's current device list.</param>
+    /// <param name="device">The device to add.</param>
+    /// <returns><paramref name="device"/>, without a MAC address when another entry holds the same one.</returns>
+    public static WizDevice WithUnusedMac(IEnumerable<WizDevice> devices, WizDevice device) =>
+        IsMacTaken(devices, device.MacAddress) ? device with { MacAddress = null } : device;
+
     /// <summary>Whether any saved device already has a MAC address.</summary>
     /// <param name="devices">The saved devices.</param>
     /// <param name="mac">The MAC address a discovery reply reported, or null.</param>

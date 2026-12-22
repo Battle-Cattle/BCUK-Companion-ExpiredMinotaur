@@ -247,7 +247,8 @@ public sealed class WizClientTests
         using var second = new FakeWizDevice((_, n) => n == 1 ? null : SystemConfigReply, IPAddress.Parse("127.0.0.2"), first.Port);
         var client = new WizClient(first.Port, () => [IPAddress.Parse("127.0.0.1"), IPAddress.Parse("127.0.0.2")], TimeSpan.FromMilliseconds(100));
 
-        var found = await Discover(client, TimeSpan.FromMilliseconds(1000));
+        // A generous window: on a busy machine the timed resends and replies can run late.
+        var found = await Discover(client, TimeSpan.FromSeconds(3));
 
         // Up to three sends each; a loaded machine may not fit them all in the window.
         Assert.InRange(first.Requests.Count, 2, 3);
@@ -258,14 +259,15 @@ public sealed class WizClientTests
     [Fact]
     public async Task DiscoverAsync_YieldsADeviceReachedByTwoTargetsOnlyOnce()
     {
-        using var device = new FakeWizDevice((_, _) => SystemConfigReply);
+        // The first round (one request per target) is dropped, so the device is only found if it's resent to.
+        using var device = new FakeWizDevice((_, n) => n <= 2 ? null : SystemConfigReply);
         var client = new WizClient(device.Port, () => [IPAddress.Loopback, IPAddress.Loopback], TimeSpan.FromMilliseconds(100));
 
-        var found = await Discover(client, TimeSpan.FromMilliseconds(1000));
+        // A generous window: on a busy machine the timed resends and replies can run late.
+        var found = await Discover(client, TimeSpan.FromSeconds(3));
 
-        // Both targets reach the device, so it's asked at least twice. How many timed resends fit in
-        // the window depends on how loaded the machine is, so the exact number isn't checked.
-        Assert.True(device.Requests.Count >= 2);
+        // How many timed resends fit in the window depends on the machine's load, so no exact count.
+        Assert.InRange(device.Requests.Count, 3, 6);
         Assert.Single(found);
     }
 

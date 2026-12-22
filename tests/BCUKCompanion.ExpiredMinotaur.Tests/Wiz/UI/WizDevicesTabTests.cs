@@ -399,6 +399,31 @@ public sealed class WizDevicesTabTests
     }
 
     [SkippableFact]
+    public void Discover_AddsAPickWithoutAMacAnotherDeviceHolds()
+    {
+        WindowsOnly.Skip();
+        using var fake = new FakeWizDevice((_, _) => """{"result":{"moduleName":"ESP25_SHRGB_01","mac":"a8bb50112233"}}""");
+        WpfTest.Run(() =>
+        {
+            var rig = new Rig(fake.CreateClient());
+            rig.Devices[0] = Desk with { MacAddress = "a8bb50112233" };
+            rig.Tab.ShowDialogWindow = window => WpfTest.ShowDialog(window, async dialog =>
+            {
+                var list = WpfTest.All<ListBox>(dialog).Single();
+                await WpfTest.WaitUntil(() => list.Items.Count > 0);
+                list.SelectAll();
+                WpfTest.Click(dialog, "Add Selected");
+            });
+
+            rig.Click("Discover...");
+
+            Assert.Equal(3, rig.Devices.Count);
+            Assert.Null(rig.Devices[^1].MacAddress);
+            Assert.Equal([WizDeviceList.MacInUseMessage], rig.Statuses);
+        });
+    }
+
+    [SkippableFact]
     public void Discover_Closed_AddsNothing()
     {
         WindowsOnly.Skip();

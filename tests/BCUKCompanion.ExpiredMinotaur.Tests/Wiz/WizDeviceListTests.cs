@@ -222,6 +222,41 @@ public sealed class WizDeviceListTests
         Assert.Null(WizDeviceList.WithConfirmedMac([saved, holder], saved with { MacAddress = "a8bb50000099" }));
     }
 
+    [Fact]
+    public void StillOfferable_DropsAMacStoredSinceDiscovery()
+    {
+        var holder = Device("192.168.1.20") with { MacAddress = "a8bb50000099" };
+        var other = Device("192.168.1.30");
+        var candidate = new WizMacCandidate(1, other with { MacAddress = "A8:BB:50:00:00:99" }, "ESP10_SOCKET_06");
+
+        Assert.Empty(WizDeviceList.StillOfferable([holder, other], [candidate]));
+    }
+
+    [Fact]
+    public void StillOfferable_OffersOneMacToOneEntryOnly()
+    {
+        var first = Device("192.168.1.20");
+        var second = Device("192.168.1.30");
+        var candidates = new[]
+        {
+            new WizMacCandidate(0, first with { MacAddress = "a8bb50000099" }, "ESP25_SHRGB_01"),
+            new WizMacCandidate(1, second with { MacAddress = "A8-BB-50-00-00-99" }, "ESP25_SHRGB_01"),
+        };
+
+        Assert.Equal([candidates[0]], WizDeviceList.StillOfferable([first, second], candidates));
+    }
+
+    [Fact]
+    public void WithUnusedMac_DropsOnlyAMacAnotherEntryHolds()
+    {
+        var holder = Device("192.168.1.20") with { MacAddress = "a8bb50000099" };
+        var taken = Device("192.168.1.30") with { MacAddress = "A8:BB:50:00:00:99" };
+        var free = Device("192.168.1.31") with { MacAddress = "a8bb50000001" };
+
+        Assert.Equal(taken with { MacAddress = null }, WizDeviceList.WithUnusedMac([holder], taken));
+        Assert.Equal(free, WizDeviceList.WithUnusedMac([holder], free));
+    }
+
     [Theory]
     [InlineData(0, "Remove 'Desk'?")]
     [InlineData(2, "Remove 'Desk'? This also removes 2 mapped action(s) that use it.")]

@@ -235,7 +235,8 @@ public sealed class WizDevicesTab : DockPanel
             .OrderBy(g => g.Key);
         foreach (var group in groups)
         {
-            StoreIfConfirmed(group.ToList());
+            // Checked per group: storing the first group's addresses can rule out some of the next one's.
+            StoreIfConfirmed(WizDeviceList.StillOfferable(devices, group));
         }
     }
 
@@ -243,7 +244,7 @@ public sealed class WizDevicesTab : DockPanel
     /// <param name="candidates">The devices asked about together.</param>
     private void StoreIfConfirmed(IReadOnlyList<WizMacCandidate> candidates)
     {
-        if (!ConfirmMacBindings(candidates))
+        if (candidates.Count == 0 || !ConfirmMacBindings(candidates))
         {
             return;
         }
@@ -275,21 +276,37 @@ public sealed class WizDevicesTab : DockPanel
             return;
         }
 
-        var skipped = false;
-        foreach (var device in dialog.AddedDevices)
+        AddDiscovered(dialog.AddedDevices);
+    }
+
+    /// <summary>
+    /// Adds the devices picked in the discovery dialog, skipping any whose address is taken and leaving
+    /// off a MAC address another entry has, and says so in the status line.
+    /// </summary>
+    /// <param name="picked">The devices the user chose to add.</param>
+    private void AddDiscovered(IEnumerable<WizDevice> picked)
+    {
+        string? problem = null;
+        foreach (var device in picked)
         {
             if (WizDeviceList.IsDuplicateIp(devices, device.IpAddress))
             {
-                skipped = true;
+                problem = WizDeviceList.DuplicateIpMessage;
                 continue;
             }
 
-            devices.Add(device);
+            var added = WizDeviceList.WithUnusedMac(devices, device);
+            if (added != device)
+            {
+                problem ??= WizDeviceList.MacInUseMessage;
+            }
+
+            devices.Add(added);
         }
 
-        if (skipped)
+        if (problem is not null)
         {
-            host.ShowStatus(WizDeviceList.DuplicateIpMessage);
+            host.ShowStatus(problem);
         }
     }
 }
