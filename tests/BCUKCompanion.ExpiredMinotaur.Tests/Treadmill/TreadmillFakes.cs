@@ -134,6 +134,9 @@ internal sealed class FakeAdvertisementWatcher : IAdvertisementWatcher
 
     public Exception? StopThrows { get; set; }
 
+    // An advertisement delivered while the watcher is stopping, as the radio can.
+    public BleAdvertisement? SentOnStop { get; set; }
+
     public bool HasListeners => Received is not null;
 
     public event EventHandler<BleAdvertisement>? Received;
@@ -152,6 +155,11 @@ internal sealed class FakeAdvertisementWatcher : IAdvertisementWatcher
     public void Stop()
     {
         Stopped = true;
+        if (SentOnStop is not null)
+        {
+            Send(SentOnStop);
+        }
+
         if (StopThrows is not null)
         {
             throw StopThrows;

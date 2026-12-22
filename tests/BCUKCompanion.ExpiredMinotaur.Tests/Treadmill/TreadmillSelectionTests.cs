@@ -51,4 +51,31 @@ public sealed class TreadmillSelectionTests
             File.Delete(file);
         }
     }
+
+    [Fact]
+    public void Memory_KeepsWorkingWhenTheFileCantBeReadOrWritten()
+    {
+        var file = Path.GetTempFileName();
+        var directory = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            File.WriteAllText(file, "5");
+            using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                Assert.Null(new TreadmillDeviceMemory(file).Address);
+            }
+
+            // A directory in the file's place can be neither replaced nor deleted.
+            var memory = new TreadmillDeviceMemory(directory);
+            memory.Remember(7);
+            Assert.Equal(7UL, memory.Address);
+            memory.Forget();
+            Assert.Null(memory.Address);
+        }
+        finally
+        {
+            File.Delete(file);
+            Directory.Delete(directory, recursive: true);
+        }
+    }
 }

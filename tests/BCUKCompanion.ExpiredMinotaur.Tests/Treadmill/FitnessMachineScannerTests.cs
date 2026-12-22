@@ -163,4 +163,15 @@ public sealed class FitnessMachineScannerTests
         Assert.Equal("Walker (A1:B2:C3:D4:E5:F6)", new FitnessMachine(0xA1B2C3D4E5F6, "Walker").Label);
         Assert.Equal("Unnamed machine (00:00:00:00:00:01)", new FitnessMachine(1, "").Label);
     }
+
+    [Fact]
+    public async Task AnAdvertisementArrivingWhileStoppingIsIgnored()
+    {
+        watcher.SentOnStop = new BleAdvertisement(2, [FtmsConstants.FitnessMachineService]);
+        var scan = scanner.ScanAsync(TimeSpan.FromSeconds(10));
+
+        watcher.Send(new BleAdvertisement(1, [FtmsConstants.FitnessMachineService]));
+
+        Assert.Equal(1UL, Assert.Single(await scan).Address);
+    }
 }
