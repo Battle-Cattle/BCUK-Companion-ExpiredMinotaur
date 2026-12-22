@@ -357,6 +357,9 @@ public sealed class TreadmillClient : IDisposable
                 // FtmsDevice can't reconnect and has its events torn down (see FtmsDevice.Dispose).
                 controlPointService = null;
                 devices.Replace();
+
+                // Its belt speed goes with it, so a quick retry can't nudge from it.
+                speed.OnDisconnected();
             }
 
             writeLock.Release();

@@ -915,4 +915,23 @@ public sealed class TreadmillClientTests : IDisposable
         Assert.True(await client.ConnectAsync(found => Task.FromResult<FitnessMachine?>(found[0])));
         Assert.True(client.HasRememberedTreadmill);
     }
+
+    [Fact]
+    public async Task AFailedConnect_ForgetsTheBeltSpeedItHeard()
+    {
+        Device.ReportSpeed(9.0);
+        Device.ConnectSucceeds = false;
+        Assert.False(await client.ConnectAsync());
+
+        // The retry hears no speed of its own.
+        Device.SpeedWhileReadingRange = null;
+        var connecting = client.ConnectAsync();
+        time.Advance(TreadmillConnectionSetup.FirstReadingTimeout);
+        Assert.True(await connecting);
+        var seeded = client.TargetSpeedKmh;
+
+        Assert.True(await client.NudgeSpeedAsync(1.0));
+
+        Assert.Equal(seeded + 1.0, client.TargetSpeedKmh, 6);
+    }
 }
