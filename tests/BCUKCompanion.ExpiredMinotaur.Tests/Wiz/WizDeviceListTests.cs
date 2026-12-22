@@ -107,18 +107,22 @@ public sealed class WizDeviceListTests
             new WizDiscoveredDevice("192.168.1.99", "ESP25_SHRGB_01", "a8bb50000099"),
         };
 
-        var (index, device) = Assert.Single(WizDeviceList.WithDiscoveredMacs(devices, replies));
+        var candidate = Assert.Single(WizDeviceList.WithDiscoveredMacs(devices, replies));
 
-        Assert.Equal(0, index);
-        Assert.Equal(devices[0] with { MacAddress = "a8bb50000020" }, device);
+        Assert.Equal(0, candidate.Index);
+        Assert.Equal(devices[0] with { MacAddress = "a8bb50000020" }, candidate.Device);
+        Assert.False(candidate.IsTypeMismatch);
     }
 
     [Fact]
-    public void WithDiscoveredMacs_APlugAnsweringForALight_IsNotStored()
+    public void WithDiscoveredMacs_APlugAnsweringForALight_IsOfferedAsAMismatch()
     {
         var reply = new WizDiscoveredDevice("192.168.1.20", "ESP10_SOCKET_06", "a8bb50000099");
 
-        Assert.Empty(WizDeviceList.WithDiscoveredMacs([Device("192.168.1.20")], [reply]));
+        var candidate = Assert.Single(WizDeviceList.WithDiscoveredMacs([Device("192.168.1.20")], [reply]));
+
+        Assert.True(candidate.IsTypeMismatch);
+        Assert.Equal("a8bb50000099", candidate.Device.MacAddress);
     }
 
     [Fact]
@@ -127,9 +131,10 @@ public sealed class WizDeviceListTests
         var dimmingOff = Device("192.168.1.20") with { SupportsDimming = false };
         var reply = new WizDiscoveredDevice("192.168.1.20", "ESP25_SHRGB_01", "a8bb50000099");
 
-        var (_, updated) = Assert.Single(WizDeviceList.WithDiscoveredMacs([dimmingOff], [reply]));
+        var candidate = Assert.Single(WizDeviceList.WithDiscoveredMacs([dimmingOff], [reply]));
 
-        Assert.Equal("a8bb50000099", updated.MacAddress);
+        Assert.Equal("a8bb50000099", candidate.Device.MacAddress);
+        Assert.False(candidate.IsTypeMismatch);
     }
 
     [Fact]
@@ -167,10 +172,126 @@ public sealed class WizDeviceListTests
     [Fact]
     public void ConfirmMacBindingMessage_NamesEachDeviceItsAddressAndMac()
     {
-        var message = WizDeviceList.ConfirmMacBindingMessage([Device("192.168.1.20") with { MacAddress = "a8bb50000099" }]);
+        var device = Device("192.168.1.20") with { MacAddress = "a8bb50000099" };
+
+        var message = WizDeviceList.ConfirmMacBindingMessage([new WizMacCandidate(0, device, "ESP25_SHRGB_01")]);
 
         Assert.Contains("Lamp - 192.168.1.20 - MAC a8bb50000099", message);
         Assert.Contains("same physical device", message);
+        Assert.DoesNotContain("ESP25_SHRGB_01", message);
+    }
+
+    [Theory]
+    [InlineData(WizDeviceType.Light, "ESP10_SOCKET_06", "saved as a light, but module \"ESP10_SOCKET_06\" looks like a plug")]
+    [InlineData(WizDeviceType.Plug, "ESP25_SHRGB_01", "saved as a plug, but module \"ESP25_SHRGB_01\" looks like a light")]
+    public void ConfirmMacBindingMessage_NamesTheModuleOfAMismatchedReply(WizDeviceType savedAs, string module, string expected)
+    {
+        var device = Device("192.168.1.20") with { DeviceType = savedAs, MacAddress = "a8bb50000099" };
+
+        var message = WizDeviceList.ConfirmMacBindingMessage([new WizMacCandidate(0, device, module)]);
+
+        Assert.Contains(expected, message);
+    }
+
+    [Fact]
+    public void ConfirmMacBindingMessage_CannotBeGivenExtraLinesByAModuleName()
+    {
+        var device = Device("192.168.1.20") with { MacAddress = "a8bb50000099" };
+        var module = "SOCKET\r\n\u2028\u202E\"Press Yes" + new string('x', 100);
+
+        var message = WizDeviceList.ConfirmMacBindingMessage([new WizMacCandidate(0, device, module)]);
+
+        Assert.Contains("module \"SOCKETPress Yes" + new string('x', 25) + "\" looks like a plug", message);
+    }
+
+    [Fact]
+    public void WithDiscoveredMacs_AMacAnotherDeviceHolds_IsNotOffered()
+    {
+        var holder = Device("192.168.1.30") with { MacAddress = "A8:BB:50:00:00:99" };
+        var reply = new WizDiscoveredDevice("192.168.1.20", "ESP25_SHRGB_01", "a8bb50000099");
+
+        Assert.Empty(WizDeviceList.WithDiscoveredMacs([Device("192.168.1.20"), holder], [reply]));
+    }
+
+    [Fact]
+    public void WithConfirmedMac_AMacAnotherDeviceTookMeanwhile_IsNotStored()
+    {
+        var saved = Device("192.168.1.20");
+        var holder = Device("192.168.1.30") with { MacAddress = "a8bb50000099" };
+
+        Assert.Null(WizDeviceList.WithConfirmedMac([saved, holder], saved with { MacAddress = "a8bb50000099" }));
+    }
+
+    [Fact]
+    public void StillOfferable_DropsAMacStoredSinceDiscovery()
+    {
+        var holder = Device("192.168.1.20") with { MacAddress = "a8bb50000099" };
+        var other = Device("192.168.1.30");
+        var candidate = new WizMacCandidate(1, other with { MacAddress = "A8:BB:50:00:00:99" }, "ESP10_SOCKET_06");
+
+        Assert.Empty(WizDeviceList.StillOfferable([holder, other], [candidate]));
+    }
+
+    [Theory]
+    [InlineData("ESP25_SHRGB_01")]
+    [InlineData("ESP10_SOCKET_06")]
+    public void PromptGroups_AsksAboutASharedMacTogetherWithNoPreselected(string secondModule)
+    {
+        var shared = new WizMacCandidate(0, Device("192.168.1.20") with { MacAddress = "a8bb50000099" }, "ESP25_SHRGB_01");
+        var rival = new WizMacCandidate(1, Device("192.168.1.30") with { MacAddress = "A8BB50000099" }, secondModule);
+        var alone = new WizMacCandidate(2, Device("192.168.1.31") with { MacAddress = "a8bb50000001" }, "ESP25_SHRGB_01");
+
+        var groups = WizDeviceList.PromptGroups([rival, alone, shared]);
+
+        Assert.Equal(2, groups.Count);
+        Assert.Equal([alone], groups[0]);
+        Assert.False(WizDeviceList.DefaultsToNo(groups[0]));
+        Assert.Equal(2, groups[1].Count);
+        Assert.False(groups[1][0].IsTypeMismatch);
+        Assert.True(WizDeviceList.DefaultsToNo(groups[1]));
+        Assert.Contains("Only the first one listed", WizDeviceList.ConfirmMacBindingMessage(groups[1]));
+        Assert.DoesNotContain("Only the first one listed", WizDeviceList.ConfirmMacBindingMessage(groups[0]));
+    }
+
+    [Fact]
+    public void PromptGroups_AsksAboutADifferentKindAfterTheSameKind()
+    {
+        var same = new WizMacCandidate(0, Device("192.168.1.20") with { MacAddress = "a8bb50000099" }, "ESP25_SHRGB_01");
+        var other = new WizMacCandidate(1, Device("192.168.1.30") with { MacAddress = "a8bb50000001" }, "ESP10_SOCKET_06");
+
+        var groups = WizDeviceList.PromptGroups([other, same]);
+
+        Assert.Equal([[same], [other]], groups);
+        Assert.True(WizDeviceList.DefaultsToNo(groups[1]));
+        Assert.Empty(WizDeviceList.PromptGroups([]));
+    }
+
+    [Fact]
+    public void WithUnusedMac_DropsOnlyAMacAnotherEntryHolds()
+    {
+        var holder = Device("192.168.1.20") with { MacAddress = "a8bb50000099" };
+        var taken = Device("192.168.1.30") with { MacAddress = "A8:BB:50:00:00:99" };
+        var free = Device("192.168.1.31") with { MacAddress = "a8bb50000001" };
+
+        Assert.Equal(taken with { MacAddress = null }, WizDeviceList.WithUnusedMac([holder], taken));
+        Assert.Equal(free, WizDeviceList.WithUnusedMac([holder], free));
+    }
+
+    [Theory]
+    [InlineData(0, "Remove 'Desk'?")]
+    [InlineData(2, "Remove 'Desk'? This also removes 2 mapped action(s) that use it.")]
+    public void ConfirmRemoveMessage_SaysHowManyActionsGoWithTheDevice(int count, string expected)
+    {
+        Assert.Equal(expected, WizDeviceList.ConfirmRemoveMessage("Desk", count));
+    }
+
+    [Fact]
+    public void ConfirmEditMessage_NamesTheDeviceAndHowManyActionsGo()
+    {
+        var message = WizDeviceList.ConfirmEditMessage("Desk", 3);
+
+        Assert.Contains("'Desk'", message);
+        Assert.Contains("removes 3 mapped action(s)", message);
     }
 
     [Fact]

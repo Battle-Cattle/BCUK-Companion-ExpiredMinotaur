@@ -52,7 +52,7 @@ public sealed class ActionsSettingsWindow : EventActionMappingsWindow<ActionsCon
         var devicesTab = new WizDevicesTab(
             devices,
             wizClient,
-            new WizDevicesTabHost(message => StatusText.Text = message, RemoveActions, RefreshActionsList, BuildContext));
+            new WizDevicesTabHost(message => StatusText.Text = message, RemoveActions, RefreshActionsList, CountActions));
 
         var tabs = new TabControl
         {
@@ -101,6 +101,11 @@ public sealed class ActionsSettingsWindow : EventActionMappingsWindow<ActionsCon
         devices[index] = device;
         StatusText.Text = WizDeviceList.RelocatedMessage(device);
     }
+
+    /// <summary>Counts the mapped actions a predicate matches, without removing any.</summary>
+    /// <param name="matches">Returns true for each action to count.</param>
+    /// <returns>The number of matching actions across all mappings.</returns>
+    private int CountActions(Func<IEventAction, bool> matches) => Mappings.SelectMany(m => m.Actions).Count(matches);
 
     /// <summary>Snapshots the window's current devices and mappings for saving or testing.</summary>
     /// <returns>A new config holding copies of the device list and the mappings.</returns>

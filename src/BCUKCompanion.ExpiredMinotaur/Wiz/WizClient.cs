@@ -316,10 +316,8 @@ public sealed class WizClient
                 return null;
             }
 
-            // A blank or separator-only "mac" counts as none, so it can never match another device's.
-            string? mac = result.TryGetProperty("mac", out var macEl) && macEl.ValueKind == JsonValueKind.String
-                && WizDeviceList.NormalizeMac(macEl.GetString()) is { Length: > 0 }
-                ? macEl.GetString()
+            var mac = result.TryGetProperty("mac", out var macEl) && macEl.ValueKind == JsonValueKind.String
+                ? ReadMac(macEl.GetString())
                 : null;
             return new WizDiscoveredDevice(ipAddress, moduleName, mac);
         }
@@ -328,6 +326,15 @@ public sealed class WizClient
             return null;
         }
     }
+
+    /// <summary>
+    /// Reads the MAC address in a discovery reply. It is free text from whatever answered on the LAN and is
+    /// shown in prompts, so anything but the 12 hex digits of a MAC counts as none.
+    /// </summary>
+    /// <param name="value">The reply's <c>mac</c> string, or null.</param>
+    /// <returns>Its 12 hex digits without separators, or null when it isn't a MAC address.</returns>
+    private static string? ReadMac(string? value) =>
+        WizDeviceList.NormalizeMac(value) is { Length: 12 } mac && mac.All(char.IsAsciiHexDigit) ? mac : null;
 
     /// <summary>
     /// How many times a command is sent within its timeout. WiZ speaks plain UDP, so a single lost
