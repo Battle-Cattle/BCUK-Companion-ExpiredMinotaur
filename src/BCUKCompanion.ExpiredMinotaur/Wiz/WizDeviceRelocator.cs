@@ -153,16 +153,22 @@ public sealed class WizDeviceRelocator
     /// <param name="device">The device at the address that was searched from.</param>
     private void ReportBack(WizDevice device)
     {
-        if (!stale.ContainsKey(Binding(device))
+        var mayHoldAnother = !stale.ContainsKey(Binding(device))
             && unwritten.TryGetValue(device.Id, out var earlier)
-            && earlier != device.IpAddress
-            // A dispatch can search from an address a refused move found; only the saved one is reported back.
-            && store.Load().Devices.Any(saved => saved.Id == device.Id && StillBoundTo(saved, device))
-            && unwritten.TryRemove(KeyValuePair.Create(device.Id, earlier)))
+            && earlier != device.IpAddress;
+
+        // A dispatch can search from an address a refused move found; only the saved one is reported back.
+        if (mayHoldAnother && IsSaved(device) && unwritten.TryRemove(device.Id, out var held))
         {
-            Relocated?.Invoke(this, new WizDeviceRelocated(device.Id, device.IpAddress, device.IpAddress, earlier));
+            Relocated?.Invoke(this, new WizDeviceRelocated(device.Id, device.IpAddress, device.IpAddress, held));
         }
     }
+
+    /// <summary>Whether the file has the device at this address and MAC.</summary>
+    /// <param name="device">The device to look for.</param>
+    /// <returns>True when a saved record matches its id, address and MAC.</returns>
+    private bool IsSaved(WizDevice device) =>
+        store.Load().Devices.Any(saved => saved.Id == device.Id && StillBoundTo(saved, device));
 
     /// <summary>Runs discovery until a device with <paramref name="mac"/> answers.</summary>
     /// <param name="mac">The MAC address to look for.</param>
