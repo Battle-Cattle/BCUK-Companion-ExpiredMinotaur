@@ -22,13 +22,12 @@ public sealed class WizActionContext(WizClient client, IReadOnlyList<WizDevice> 
     /// <param name="deviceId">The device's <see cref="WizDevice.Id"/>.</param>
     /// <returns>The device (at its new address if an earlier action found it there), or null if it's been removed.</returns>
     public WizDevice? ResolveDevice(Guid deviceId) =>
-        moved.TryGetValue(deviceId, out var device) ? device : Current(devices.FirstOrDefault(d => d.Id == deviceId));
+        moved.TryGetValue(deviceId, out var device) ? device : devices.FirstOrDefault(d => d.Id == deviceId);
 
-    /// <summary>A listed device at the address the relocator last found it at, if it couldn't save that.</summary>
-    /// <param name="device">The device as listed, or null.</param>
-    /// <returns>The device to send to, or null when there was none.</returns>
-    private WizDevice? Current(WizDevice? device) =>
-        device is null || relocator is null ? device : relocator.Current(device);
+    /// <summary>Whether the device's address is known to be out of date (see <see cref="WizDeviceRelocator.IsStale"/>).</summary>
+    /// <param name="device">The device to check.</param>
+    /// <returns>False when there's no relocator.</returns>
+    public bool IsStale(WizDevice device) => relocator?.IsStale(device) == true;
 
     /// <summary>Looks for a device that didn't answer at its saved address, by its MAC address.</summary>
     /// <param name="device">The device that didn't answer.</param>

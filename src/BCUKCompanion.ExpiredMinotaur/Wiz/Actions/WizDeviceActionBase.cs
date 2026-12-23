@@ -74,14 +74,40 @@ public abstract class WizDeviceActionBase : IEventAction
             throw new InvalidOperationException(InvalidIpMessage(device));
         }
 
-        if (await SendAsync(wiz.Client, device, cancellationToken).ConfigureAwait(false))
+        if (await TargetAsync(wiz, device, cancellationToken).ConfigureAwait(false) is not { } target)
+        {
+            return false;
+        }
+
+        if (await SendAsync(wiz.Client, target, cancellationToken).ConfigureAwait(false))
         {
             return true;
         }
 
         // No answer: its DHCP lease may have moved it. Look it up by MAC address and try once more there.
-        return await wiz.RelocateAsync(device, cancellationToken).ConfigureAwait(false) is { } moved
+        return await wiz.RelocateAsync(target, cancellationToken).ConfigureAwait(false) is { } moved
             && await SendAsync(wiz.Client, moved, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Where to send first: the listed address, unless it's known to be out of date.</summary>
+    /// <param name="wiz">The Wiz context.</param>
+    /// <param name="device">The device as listed.</param>
+    /// <param name="cancellationToken">Ends any search early.</param>
+    /// <returns>A task whose result is the device to send to, or null when its address is out of date and it can't be found.</returns>
+    private static async Task<WizDevice?> TargetAsync(WizActionContext wiz, WizDevice device, CancellationToken cancellationToken)
+    {
+        if (!wiz.IsStale(device))
+        {
+            return device;
+        }
+
+        if (await wiz.RelocateAsync(device, cancellationToken).ConfigureAwait(false) is { } found)
+        {
+            return found;
+        }
+
+        // Finding it back at the listed address clears the mark.
+        return wiz.IsStale(device) ? null : device;
     }
 
     /// <summary>The message for a device whose saved IP address can't be used.</summary>

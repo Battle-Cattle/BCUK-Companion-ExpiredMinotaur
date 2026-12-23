@@ -29,27 +29,6 @@ public sealed class WizDeviceRelocator
     /// </summary>
     public event EventHandler<WizDeviceRelocated>? Relocated;
 
-    // Moves found but not saved, by device id. Kept for the life of the app.
-    private readonly ConcurrentDictionary<Guid, UnsavedMove> unsaved = new();
-
-    /// <summary>A found address that isn't in the config file.</summary>
-    /// <param name="Saved">The record that was searched for, as the file has it.</param>
-    /// <param name="FoundAddress">The address it answered from.</param>
-    private sealed record UnsavedMove(WizDevice Saved, string FoundAddress);
-
-    /// <summary>What became of saving a found address.</summary>
-    private enum SaveResult
-    {
-        /// <summary>The file has the address.</summary>
-        Written,
-
-        /// <summary>The record or another entry rules the address out.</summary>
-        Refused,
-
-        /// <summary>The file couldn't be written.</summary>
-        Failed,
-    }
-
     /// <summary>Creates a relocator that discovers with <paramref name="discover"/> and saves to <paramref name="store"/>.</summary>
     /// <param name="discover">Runs discovery for the given window, yielding each device that answers (normally <see cref="WizClient.DiscoverAsync"/>).</param>
     /// <param name="store">Where the device list is saved.</param>
@@ -60,55 +39,44 @@ public sealed class WizDeviceRelocator
         this.store = store;
     }
 
+    // Addresses a device was found to have left but that are still in the config, for the life of the app.
+    private readonly ConcurrentDictionary<(Guid Id, string Ip, string? Mac), bool> stale = new();
+
     /// <summary>
-    /// A saved device at the address it was last found at, when that address couldn't be saved. Without
-    /// this, a later event would trust the saved address again, which another device may now hold.
+    /// Whether the device's address is known to be out of date because its new one couldn't be saved.
+    /// Another device may hold it by now, so search again before sending there.
     /// </summary>
-    /// <param name="saved">The device as saved.</param>
-    /// <returns>
-    /// The device at the found address while its saved address and MAC are still the ones searched for;
-    /// otherwise <paramref name="saved"/>.
-    /// </returns>
-    public WizDevice Current(WizDevice saved) =>
-        unsaved.TryGetValue(saved.Id, out var move) && StillBoundTo(saved, move.Saved)
-            ? saved with { IpAddress = move.FoundAddress }
-            : saved;
+    /// <param name="device">The device as listed.</param>
+    /// <returns>True until the device is saved at a new address or found back at this one, or the record changes.</returns>
+    public bool IsStale(WizDevice device) => stale.ContainsKey(Binding(device));
 
     /// <summary>Looks for <paramref name="device"/> at a new address, by its MAC address.</summary>
     /// <param name="device">The device that didn't answer at its saved address.</param>
     /// <param name="cancellationToken">Ends the search early.</param>
     /// <returns>
     /// A task whose result is the device at its new address, or null when it has no MAC address, wasn't
-    /// found, or answered from the address it already had. An address that isn't saved is remembered (see
-    /// <see cref="Current"/>). The new address is normally saved and
+    /// found, or answered from the address it already had. The new address is normally saved and
     /// reported through <see cref="Relocated"/>; it is neither when the saved record changed or was removed meanwhile
     /// or another entry has that address, and not saved if the file can't be written.
     /// </returns>
     public async Task<WizDevice?> RelocateAsync(WizDevice device, CancellationToken cancellationToken)
     {
         if (device.MacAddress is not { } mac
-            || await FindAsync(mac, cancellationToken).ConfigureAwait(false) is not { } address
-            || address == device.IpAddress)
+            || await FindAsync(mac, cancellationToken).ConfigureAwait(false) is not { } address)
         {
             return null;
         }
 
-        // The caller may hold an unsaved address (see Current); the file still has the recorded one.
-        var recorded = unsaved.TryGetValue(device.Id, out var move) && move.FoundAddress == device.IpAddress ? move.Saved : device;
-        var moved = device with { IpAddress = address };
-        var result = address == recorded.IpAddress ? SaveResult.Written : Save(recorded, moved);
-        if (result == SaveResult.Written)
+        if (address == device.IpAddress)
         {
-            unsaved.TryRemove(device.Id, out _);
-        }
-        else
-        {
-            unsaved[device.Id] = new UnsavedMove(recorded, address);
+            stale.TryRemove(Binding(device), out _);
+            return null;
         }
 
-        // Not raised when the move was refused: an open window must not adopt (and save) this move.
-        if (result != SaveResult.Refused)
+        var moved = device with { IpAddress = address };
+        if (Save(device, moved))
         {
+            // Not raised when the move was refused: an open window must not adopt (and save) this move.
             Relocated?.Invoke(this, new WizDeviceRelocated(device.Id, device.IpAddress, address));
         }
 
@@ -139,8 +107,8 @@ public sealed class WizDeviceRelocator
     /// </summary>
     /// <param name="searched">The device as it was when the search started.</param>
     /// <param name="moved">The device at its new address.</param>
-    /// <returns>Whether the address was written, refused, or allowed but not writable.</returns>
-    private SaveResult Save(WizDevice searched, WizDevice moved)
+    /// <returns>False when the move was refused (nothing written); otherwise true, even if the write failed.</returns>
+    private bool Save(WizDevice searched, WizDevice moved)
     {
         var allowed = true;
         var failed = false;
@@ -171,13 +139,23 @@ public sealed class WizDeviceRelocator
             Debug.WriteLine($"Couldn't save Wiz device '{moved.Name}' at its new address {moved.IpAddress}: {ex.Message}");
         }
 
-        if (!allowed)
+        if (allowed && !failed)
         {
-            return SaveResult.Refused;
+            stale.TryRemove(Binding(searched), out _);
+        }
+        else
+        {
+            stale[Binding(searched)] = true;
         }
 
-        return failed ? SaveResult.Failed : SaveResult.Written;
+        return allowed;
     }
+
+    /// <summary>The parts of a record that say where to reach its device.</summary>
+    /// <param name="device">The record.</param>
+    /// <returns>Its id, address and MAC, the MAC written one way.</returns>
+    private static (Guid Id, string Ip, string? Mac) Binding(WizDevice device) =>
+        (device.Id, device.IpAddress, WizDeviceList.NormalizeMac(device.MacAddress)?.ToUpperInvariant());
 
     /// <summary>Whether a saved record still has the address and MAC a search was made for.</summary>
     /// <param name="saved">The record as saved now.</param>
