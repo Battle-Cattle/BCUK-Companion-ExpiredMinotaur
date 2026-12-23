@@ -25,9 +25,6 @@ public enum WizEffectOutcome
 /// </remarks>
 public sealed class WizEffectRunner
 {
-    /// <summary>How long the final state is resent for, whether or not the effect was cancelled.</summary>
-    private static readonly TimeSpan FinalStateTimeout = TimeSpan.FromSeconds(2);
-
     /// <summary>Sends the frames.</summary>
     private readonly WizClient client;
 
@@ -48,6 +45,12 @@ public sealed class WizEffectRunner
         this.client = client;
         this.timeProvider = timeProvider;
     }
+
+    /// <summary>
+    /// How long the final state is resent for, whether or not the effect was cancelled. Tests lengthen it to
+    /// hold a run open.
+    /// </summary>
+    internal TimeSpan FinalStateTimeout { get; init; } = TimeSpan.FromSeconds(2);
 
     /// <summary>
     /// Plays an effect. Frames are sent without waiting for replies, and one that's overdue by the time the

@@ -145,7 +145,8 @@ public sealed class WizEffectRunnerTests
 
             return Success;
         });
-        var runner = Runner(device);
+        // Long enough that the first run stays pending for as long as the gate is held.
+        var runner = new WizEffectRunner(device.CreateClient(), clock) { FinalStateTimeout = TimeSpan.FromMinutes(1) };
         using var cancel = new CancellationTokenSource();
 
         Task<WizEffectOutcome> first, second;
@@ -156,7 +157,7 @@ public sealed class WizEffectRunnerTests
             second = runner.RunAsync(device.IpAddress, Blink(2), cancel.Token);
             cancel.Cancel();
 
-            // The final exchange gives up on its own after a while. Fail rather than pass without a queue.
+            // The second run must be queued behind the first, or this proves nothing.
             Assert.False(first.IsCompleted);
         }
         finally
