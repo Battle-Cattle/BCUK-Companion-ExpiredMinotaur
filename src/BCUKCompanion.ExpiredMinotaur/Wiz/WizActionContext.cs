@@ -24,18 +24,36 @@ public sealed class WizActionContext(WizClient client, IReadOnlyList<WizDevice> 
     public WizDevice? ResolveDevice(Guid deviceId) =>
         moved.TryGetValue(deviceId, out var device) ? device : devices.FirstOrDefault(d => d.Id == deviceId);
 
+    /// <summary>Whether the device's address is known to be out of date (see <see cref="WizDeviceRelocator.IsStale"/>).</summary>
+    /// <param name="device">The device to check.</param>
+    /// <returns>False when there's no relocator.</returns>
+    public bool IsStale(WizDevice device) => relocator?.IsStale(device) == true;
+
     /// <summary>Looks for a device that didn't answer at its saved address, by its MAC address.</summary>
     /// <param name="device">The device that didn't answer.</param>
     /// <param name="cancellationToken">Ends the search early.</param>
     /// <returns>A task whose result is the device at its new address (saved unless the relocator refused or failed to), or null when it can't be found or there's no relocator.</returns>
-    public async Task<WizDevice?> RelocateAsync(WizDevice device, CancellationToken cancellationToken)
+    public async Task<WizDevice?> RelocateAsync(WizDevice device, CancellationToken cancellationToken) =>
+        await LocateAsync(device, cancellationToken).ConfigureAwait(false) is { } found && found.IpAddress != device.IpAddress
+            ? found
+            : null;
+
+    /// <summary>Searches for a device by its MAC address, wherever it turns out to be.</summary>
+    /// <param name="device">The device to look for.</param>
+    /// <param name="cancellationToken">Ends the search early.</param>
+    /// <returns>A task whose result is the device where the search found it, at its listed address or a new one, or null when it can't be found or there's no relocator.</returns>
+    internal async Task<WizDevice?> LocateAsync(WizDevice device, CancellationToken cancellationToken)
     {
-        if (relocator is null || await relocator.RelocateAsync(device, cancellationToken).ConfigureAwait(false) is not { } found)
+        if (relocator is null || await relocator.LocateAsync(device, cancellationToken).ConfigureAwait(false) is not { } found)
         {
             return null;
         }
 
-        moved[found.Id] = found;
+        if (found.IpAddress != device.IpAddress)
+        {
+            moved[found.Id] = found;
+        }
+
         return found;
     }
 

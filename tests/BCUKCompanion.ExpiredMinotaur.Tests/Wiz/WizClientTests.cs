@@ -230,12 +230,22 @@ public sealed class WizClientTests
     public async Task DiscoverAsync_ResendsTheRequestDuringTheWindow()
     {
         using var device = new FakeWizDevice((_, _) => null);
-        var client = new WizClient(device.Port, () => [IPAddress.Loopback], TimeSpan.FromMilliseconds(100));
+        var waits = new List<TimeSpan>();
+        var client = new WizClient(device.Port, () => [IPAddress.Loopback], TimeSpan.FromSeconds(1))
+        {
+            DiscoveryResendDelay = (interval, _) =>
+            {
+                waits.Add(interval);
+                return Task.CompletedTask;
+            },
+        };
 
-        await Discover(client, TimeSpan.FromMilliseconds(1000));
+        // A generous window, so a stalled sender still gets all its requests out.
+        await Discover(client, TimeSpan.FromSeconds(3));
 
-        // Up to three sends; a loaded machine may not fit them all in the window.
-        Assert.InRange(device.Requests.Count, 2, 3);
+        Assert.True(SpinWait.SpinUntil(() => device.Requests.Count >= 3, TimeSpan.FromSeconds(5)));
+        Assert.Equal(3, device.Requests.Count);
+        Assert.Equal([TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1)], waits);
     }
 
     [Fact]
@@ -245,14 +255,19 @@ public sealed class WizClientTests
         // Each drops its first request, so both are only found if each target is resent to.
         using var first = new FakeWizDevice((_, n) => n == 1 ? null : SystemConfigReply, IPAddress.Parse("127.0.0.1"));
         using var second = new FakeWizDevice((_, n) => n == 1 ? null : SystemConfigReply, IPAddress.Parse("127.0.0.2"), first.Port);
-        var client = new WizClient(first.Port, () => [IPAddress.Parse("127.0.0.1"), IPAddress.Parse("127.0.0.2")], TimeSpan.FromMilliseconds(100));
+        var client = new WizClient(first.Port, () => [IPAddress.Parse("127.0.0.1"), IPAddress.Parse("127.0.0.2")], TimeSpan.FromSeconds(1))
+        {
+            DiscoveryResendDelay = (_, _) => Task.CompletedTask,
+        };
 
-        // A generous window: on a busy machine the timed resends and replies can run late.
+        // A generous window: on a busy machine the replies can run late.
         var found = await Discover(client, TimeSpan.FromSeconds(3));
 
-        // Up to three sends each; a loaded machine may not fit them all in the window.
-        Assert.InRange(first.Requests.Count, 2, 3);
-        Assert.InRange(second.Requests.Count, 2, 3);
+        // The listeners record on their own tasks, so they can lag behind the end of the window.
+        Assert.True(SpinWait.SpinUntil(() => first.Requests.Count >= 3 && second.Requests.Count >= 3, TimeSpan.FromSeconds(5)));
+        Assert.False(SpinWait.SpinUntil(() => first.Requests.Count > 3 || second.Requests.Count > 3, TimeSpan.FromMilliseconds(200)));
+        Assert.Equal(3, first.Requests.Count);
+        Assert.Equal(3, second.Requests.Count);
         Assert.Equal(["127.0.0.1", "127.0.0.2"], found.Select(d => d.IpAddress).Order());
     }
 
@@ -269,13 +284,17 @@ public sealed class WizClientTests
                 device.Send(SystemConfigReply, sender);
             }
         };
-        var client = new WizClient(device.Port, () => [IPAddress.Loopback, IPAddress.Loopback], TimeSpan.FromMilliseconds(100));
+        var client = new WizClient(device.Port, () => [IPAddress.Loopback, IPAddress.Loopback], TimeSpan.FromSeconds(1))
+        {
+            DiscoveryResendDelay = (_, _) => Task.CompletedTask,
+        };
 
-        // A generous window: on a busy machine the timed resends and replies can run late.
+        // A generous window: on a busy machine the replies can run late.
         var found = await Discover(client, TimeSpan.FromSeconds(3));
 
-        // How many timed resends fit in the window depends on the machine's load, so no exact count.
-        Assert.InRange(device.Requests.Count, 3, 6);
+        Assert.True(SpinWait.SpinUntil(() => device.Requests.Count >= 6, TimeSpan.FromSeconds(5)));
+        Assert.False(SpinWait.SpinUntil(() => device.Requests.Count > 6, TimeSpan.FromMilliseconds(200)));
+        Assert.Equal(6, device.Requests.Count);
         Assert.Single(found);
     }
 

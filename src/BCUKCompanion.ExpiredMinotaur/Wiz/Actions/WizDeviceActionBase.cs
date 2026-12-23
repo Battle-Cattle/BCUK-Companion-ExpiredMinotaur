@@ -57,7 +57,8 @@ public abstract class WizDeviceActionBase : IEventAction
 
     /// <summary>
     /// Sends the action to its device. If the device doesn't answer, looks it up by MAC address (it
-    /// may have a new IP address) and tries once more there.
+    /// may have a new IP address) and tries once more there. An address already known to be out of date is
+    /// searched for before sending instead, and not searched for again.
     /// </summary>
     /// <param name="context">Must provide a <see cref="WizActionContext"/>.</param>
     /// <param name="cancellationToken">Cancels the command.</param>
@@ -74,14 +75,49 @@ public abstract class WizDeviceActionBase : IEventAction
             throw new InvalidOperationException(InvalidIpMessage(device));
         }
 
-        if (await SendAsync(wiz.Client, device, cancellationToken).ConfigureAwait(false))
+        var (target, searched) = await TargetAsync(wiz, device, cancellationToken).ConfigureAwait(false);
+        if (target is null)
+        {
+            return false;
+        }
+
+        if (await SendAsync(wiz.Client, target, cancellationToken).ConfigureAwait(false))
         {
             return true;
         }
 
+        // One search per action: a second could toggle back a command that arrived but wasn't acknowledged.
+        if (searched)
+        {
+            return false;
+        }
+
         // No answer: its DHCP lease may have moved it. Look it up by MAC address and try once more there.
-        return await wiz.RelocateAsync(device, cancellationToken).ConfigureAwait(false) is { } moved
+        return await wiz.RelocateAsync(target, cancellationToken).ConfigureAwait(false) is { } moved
             && await SendAsync(wiz.Client, moved, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Where to send first: the listed address, unless it's known to be out of date.</summary>
+    /// <param name="wiz">The Wiz context.</param>
+    /// <param name="device">The device as listed.</param>
+    /// <param name="cancellationToken">Ends any search early.</param>
+    /// <returns>
+    /// A task whose result is the device to send to (null when its address is out of date and it can't be found),
+    /// and whether it was searched for.
+    /// </returns>
+    private static async Task<(WizDevice? Target, bool Searched)> TargetAsync(WizActionContext wiz, WizDevice device, CancellationToken cancellationToken)
+    {
+        if (!wiz.IsStale(device))
+        {
+            return (device, false);
+        }
+
+        // Only this action's own search decides: another event clearing the mark confirms nothing here.
+        var found = await wiz.LocateAsync(device, cancellationToken).ConfigureAwait(false);
+
+        // Still marked at the listed address means a newer search has seen it leave.
+        var usable = found is not null && (found.IpAddress != device.IpAddress || !wiz.IsStale(device));
+        return (usable ? found : null, true);
     }
 
     /// <summary>The message for a device whose saved IP address can't be used.</summary>

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 
@@ -38,6 +39,27 @@ public sealed class WizDeviceRelocator
         this.store = store;
     }
 
+    // Addresses a device was found to have left but that are still in the config, for the life of the app.
+    // Each value numbers the marking, so a search only clears the mark that was there when it started.
+    private readonly ConcurrentDictionary<(Guid Id, string Ip, string? Mac), long> stale = new();
+    private long markings;
+
+    /// <summary>Runs just after <see cref="IsStale"/> reads the mark, so a test can act before the caller does.</summary>
+    internal Action? AfterStaleRead { get; set; }
+
+    /// <summary>
+    /// Whether the device has been found somewhere other than this address, which the list may still show.
+    /// Another device may hold it by now, so search again before sending there.
+    /// </summary>
+    /// <param name="device">The device as listed.</param>
+    /// <returns>True until the device is found back at this address; false for a record with another address or MAC.</returns>
+    public bool IsStale(WizDevice device)
+    {
+        var marked = stale.ContainsKey(Binding(device));
+        AfterStaleRead?.Invoke();
+        return marked;
+    }
+
     /// <summary>Looks for <paramref name="device"/> at a new address, by its MAC address.</summary>
     /// <param name="device">The device that didn't answer at its saved address.</param>
     /// <param name="cancellationToken">Ends the search early.</param>
@@ -47,13 +69,36 @@ public sealed class WizDeviceRelocator
     /// reported through <see cref="Relocated"/>; it is neither when the saved record changed or was removed meanwhile
     /// or another entry has that address, and not saved if the file can't be written.
     /// </returns>
-    public async Task<WizDevice?> RelocateAsync(WizDevice device, CancellationToken cancellationToken)
+    public async Task<WizDevice?> RelocateAsync(WizDevice device, CancellationToken cancellationToken) =>
+        await LocateAsync(device, cancellationToken).ConfigureAwait(false) is { } found && found.IpAddress != device.IpAddress
+            ? found
+            : null;
+
+    /// <summary>
+    /// Searches like <see cref="RelocateAsync"/>, but also says when the device answered from the address
+    /// it already had, so a caller can tell that from not finding it.
+    /// </summary>
+    /// <param name="device">The device to look for.</param>
+    /// <param name="cancellationToken">Ends the search early.</param>
+    /// <returns>A task whose result is the device where this search found it, or null when it has no MAC address or wasn't found.</returns>
+    internal async Task<WizDevice?> LocateAsync(WizDevice device, CancellationToken cancellationToken)
     {
+        var wasMarked = stale.TryGetValue(Binding(device), out var marking);
         if (device.MacAddress is not { } mac
-            || await FindAsync(mac, cancellationToken).ConfigureAwait(false) is not { } address
-            || address == device.IpAddress)
+            || await FindAsync(mac, cancellationToken).ConfigureAwait(false) is not { } address)
         {
             return null;
+        }
+
+        if (address == device.IpAddress)
+        {
+            // Another search may have marked it again since this one started; that newer mark stays.
+            if (wasMarked)
+            {
+                stale.TryRemove(KeyValuePair.Create(Binding(device), marking));
+            }
+
+            return device;
         }
 
         var moved = device with { IpAddress = address };
@@ -93,6 +138,9 @@ public sealed class WizDeviceRelocator
     /// <returns>False when the move was refused (nothing written); otherwise true, even if the write failed.</returns>
     private bool Save(WizDevice searched, WizDevice moved)
     {
+        // The device has left this address, whether or not the write works. Marked before writing, under a new
+        // number, so a search that started earlier can't clear the mark at any point after this.
+        stale[Binding(searched)] = Interlocked.Increment(ref markings);
         var allowed = true;
         try
         {
@@ -122,6 +170,12 @@ public sealed class WizDeviceRelocator
 
         return allowed;
     }
+
+    /// <summary>The parts of a record that say where to reach its device.</summary>
+    /// <param name="device">The record.</param>
+    /// <returns>Its id, address and MAC, the MAC written one way.</returns>
+    private static (Guid Id, string Ip, string? Mac) Binding(WizDevice device) =>
+        (device.Id, device.IpAddress, WizDeviceList.NormalizeMac(device.MacAddress)?.ToUpperInvariant());
 
     /// <summary>Whether a saved record still has the address and MAC a search was made for.</summary>
     /// <param name="saved">The record as saved now.</param>
