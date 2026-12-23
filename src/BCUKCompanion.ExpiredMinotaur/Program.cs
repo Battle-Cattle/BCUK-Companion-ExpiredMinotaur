@@ -38,7 +38,17 @@ internal static class Program
             TimeProvider.System);
 
         RunTrayApp(CreateOptions(store, wizClient, treadmillClient, treadmillAutoReconnect));
+        StopEffects(wizClient);
     }
+
+    /// <summary>
+    /// Ends any WiZ effect still playing when the app exits, waiting a little for each device to get its final
+    /// state rather than leaving it mid-effect.
+    /// </summary>
+    /// <param name="wizClient">The client the effects play through.</param>
+    internal static void StopEffects(WizClient wizClient) =>
+        // Safe to block: the runner doesn't come back to this thread.
+        wizClient.Effects.StopAllAsync().Wait(TimeSpan.FromSeconds(5));
 
     /// <summary>Runs the shared tray app until the user exits it; tests replace it to see the options without starting WPF.</summary>
     internal static Action<CompanionTrayAppOptions> RunTrayApp { get; set; } = CompanionTrayApplication.Run;
@@ -54,6 +64,7 @@ internal static class Program
         registry.Register<WizSetBrightnessAction>(WizSetBrightnessAction.ActionKind);
         registry.Register<WizSetColorAction>(WizSetColorAction.ActionKind);
         registry.Register<WizSetColorTemperatureAction>(WizSetColorTemperatureAction.ActionKind);
+        registry.Register<WizFlashAction>(WizFlashAction.ActionKind);
         registry.Register<TreadmillNudgeSpeedAction>(TreadmillNudgeSpeedAction.ActionKind);
         return registry;
     }

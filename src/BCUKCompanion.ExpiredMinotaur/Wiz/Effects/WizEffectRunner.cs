@@ -98,6 +98,22 @@ public sealed class WizEffectRunner
         }
     }
 
+    /// <summary>Cancels every effect, e.g. as the app exits, so each device still gets its final state.</summary>
+    /// <returns>A task completing once they've all finished.</returns>
+    public Task StopAllAsync()
+    {
+        lock (gate)
+        {
+            var finished = latest.Values.Select(run => run.Finished.Task).ToArray();
+            foreach (var run in latest.Values)
+            {
+                Cancel(run);
+            }
+
+            return Task.WhenAll(finished);
+        }
+    }
+
     /// <summary>
     /// One form for an address however it's written, IPv4 written as IPv6 included, so every spelling shares a
     /// device's turn and is sent to the same place.
@@ -126,12 +142,19 @@ public sealed class WizEffectRunner
             latest[address] = run;
             if (previous is not null)
             {
-                // Its callbacks run elsewhere, not under this lock.
-                previous.Stopping = previous.Stop.CancelAsync();
+                Cancel(previous);
             }
 
             return previous;
         }
+    }
+
+    /// <summary>Asks a run to stop. Call with <see cref="gate"/> held, so the run can't be forgotten meanwhile.</summary>
+    /// <param name="run">The run to cancel.</param>
+    private static void Cancel(Run run)
+    {
+        // Its callbacks run elsewhere, not under the lock.
+        run.Stopping = run.Stop.CancelAsync();
     }
 
     /// <summary>Forgets a run and lets the one that replaced it start.</summary>

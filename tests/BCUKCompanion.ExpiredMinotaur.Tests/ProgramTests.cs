@@ -27,6 +27,7 @@ public sealed class ProgramTests
                 [WizSetBrightnessAction.ActionKind] = typeof(WizSetBrightnessAction),
                 [WizSetColorAction.ActionKind] = typeof(WizSetColorAction),
                 [WizSetColorTemperatureAction.ActionKind] = typeof(WizSetColorTemperatureAction),
+                [WizFlashAction.ActionKind] = typeof(WizFlashAction),
                 [TreadmillNudgeSpeedAction.ActionKind] = typeof(TreadmillNudgeSpeedAction),
                 [DelayAction.ActionKind] = typeof(DelayAction),
             }.OrderBy(p => p.Key),
