@@ -74,7 +74,7 @@ public sealed class WizFlashAction : WizDeviceActionBase
             AddColourErrors(device, errors);
         }
 
-        AddTimingErrors(errors);
+        errors.AddRange(TimingErrors(Rate, DurationSeconds));
         if (!Enum.IsDefined(End))
         {
             errors.Add("Choose what the flash leaves the device showing.");
@@ -133,14 +133,16 @@ public sealed class WizFlashAction : WizDeviceActionBase
         }
     }
 
-    /// <summary>Checks the rate and duration, alone and together, against the effect engine's limits.</summary>
-    /// <param name="errors">Where to add what's wrong.</param>
-    private void AddTimingErrors(List<string> errors)
+    /// <summary>Checks a rate and duration, alone and together, against the effect engine's limits.</summary>
+    /// <param name="rate">Flashes per second.</param>
+    /// <param name="seconds">How long to flash for, in seconds.</param>
+    /// <returns>Every problem found; empty when there are none.</returns>
+    internal static IReadOnlyList<string> TimingErrors(double rate, double seconds)
     {
+        var errors = new List<string>();
         // Written so that NaN fails too.
-        var rateOk = Rate >= WizFlashEffect.MinRate && Rate <= WizFlashEffect.MaxRate;
-        var durationOk = DurationSeconds >= WizEffect.MinFrameTime.TotalSeconds
-            && DurationSeconds <= WizEffect.MaxDuration.TotalSeconds;
+        var rateOk = rate >= WizFlashEffect.MinRate && rate <= WizFlashEffect.MaxRate;
+        var durationOk = seconds >= WizEffect.MinFrameTime.TotalSeconds && seconds <= WizEffect.MaxDuration.TotalSeconds;
         if (!rateOk)
         {
             errors.Add(string.Create(
@@ -156,9 +158,11 @@ public sealed class WizFlashAction : WizDeviceActionBase
         }
 
         // Two frames per flash.
-        if (rateOk && durationOk && Rate * DurationSeconds * 2 > WizEffect.MaxFrames)
+        if (rateOk && durationOk && rate * seconds * 2 > WizEffect.MaxFrames)
         {
             errors.Add($"Too many flashes: lower the rate or the duration to at most {WizEffect.MaxFrames / 2} flashes.");
         }
+
+        return errors;
     }
 }

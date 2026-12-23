@@ -5,8 +5,8 @@ namespace BCUKCompanion.ExpiredMinotaur.Wiz;
 /// <summary>Which Wiz action kinds a device can run, kept out of the editor so it can be tested without WPF.</summary>
 internal static class WizActionKinds
 {
-    /// <summary>The kinds a plug supports: plain on/off.</summary>
-    public static readonly IReadOnlyList<string> PlugKinds = [WizTurnOnAction.ActionKind, WizTurnOffAction.ActionKind, WizToggleAction.ActionKind];
+    /// <summary>The kinds a plug supports: on/off, and flashing by switching.</summary>
+    public static readonly IReadOnlyList<string> PlugKinds = [WizTurnOnAction.ActionKind, WizTurnOffAction.ActionKind, WizToggleAction.ActionKind, WizFlashAction.ActionKind];
 
     /// <summary>Every Wiz action kind, in the order the editor lists them.</summary>
     public static readonly IReadOnlyList<string> AllKinds =
@@ -17,12 +17,13 @@ internal static class WizActionKinds
         WizSetBrightnessAction.ActionKind,
         WizSetColorAction.ActionKind,
         WizSetColorTemperatureAction.ActionKind,
+        WizFlashAction.ActionKind,
     ];
 
     /// <summary>The kinds <paramref name="device"/> can run, in <see cref="AllKinds"/> order.</summary>
     /// <param name="device">The selected device, or null when none is selected.</param>
     /// <returns>
-    /// Nothing for no device; the on/off kinds for a plug; for a light, the on/off kinds plus each light setting the
+    /// Nothing for no device; the on/off and flash kinds for a plug; for a light, those plus each light setting the
     /// light has the capability for.
     /// </returns>
     public static IReadOnlyList<string> For(WizDevice? device) => device switch

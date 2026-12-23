@@ -18,26 +18,26 @@ public sealed class WizActionKindsTests
     }
 
     [Fact]
-    public void Plug_OffersOnlyOnOff()
+    public void Plug_OffersOnOffAndFlash()
     {
         var plug = new WizDevice(Guid.NewGuid(), "Fan", "192.168.1.31", WizDeviceType.Plug, true, true, true);
 
-        Assert.Equal(OnOff, WizActionKinds.For(plug));
+        Assert.Equal([.. OnOff, WizFlashAction.ActionKind], WizActionKinds.For(plug));
     }
 
     [Fact]
-    public void LightWithNoCapabilities_OffersOnlyOnOff()
+    public void LightWithNoCapabilities_OffersOnOffAndFlash()
     {
-        Assert.Equal(OnOff, WizActionKinds.For(Light()));
+        Assert.Equal([.. OnOff, WizFlashAction.ActionKind], WizActionKinds.For(Light()));
     }
 
     [Theory]
     [InlineData(true, false, false, WizSetColorAction.ActionKind)]
     [InlineData(false, true, false, WizSetColorTemperatureAction.ActionKind)]
     [InlineData(false, false, true, WizSetBrightnessAction.ActionKind)]
-    public void LightWithOneCapability_OffersOnOffPlusThatSetting(bool color, bool temperature, bool dimming, string kind)
+    public void LightWithOneCapability_OffersOnOffThatSettingAndFlash(bool color, bool temperature, bool dimming, string kind)
     {
-        Assert.Equal([.. OnOff, kind], WizActionKinds.For(Light(color, temperature, dimming)));
+        Assert.Equal([.. OnOff, kind, WizFlashAction.ActionKind], WizActionKinds.For(Light(color, temperature, dimming)));
     }
 
     [Fact]
