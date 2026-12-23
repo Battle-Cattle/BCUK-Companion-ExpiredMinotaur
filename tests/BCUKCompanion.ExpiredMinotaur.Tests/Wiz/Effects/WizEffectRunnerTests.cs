@@ -155,6 +155,9 @@ public sealed class WizEffectRunnerTests
             await finalArrived.Task.WaitAsync(TimeSpan.FromSeconds(5));
             second = runner.RunAsync(device.IpAddress, Blink(2), cancel.Token);
             cancel.Cancel();
+
+            // The final exchange gives up on its own after a while. Fail rather than pass without a queue.
+            Assert.False(first.IsCompleted);
         }
         finally
         {
