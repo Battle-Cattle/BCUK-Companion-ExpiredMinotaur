@@ -528,6 +528,49 @@ public sealed class WizDeviceRelocatorTests : IDisposable
     }
 
     [Fact]
+    public async Task AQueuedMove_KeepsItsAddressStaleAfterAnEarlierSaveOfItFinishes()
+    {
+        var device = SavedDevice("192.168.1.20");
+        var found = "192.168.1.45";
+        // Answers without yielding, so a thread running a search can only block on the relocator's lock.
+        async IAsyncEnumerable<WizDiscoveredDevice> Immediately(TimeSpan window, [EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.CompletedTask;
+            yield return new WizDiscoveredDevice(found, "ESP25_SHRGB_01", Mac);
+        }
+
+        var relocator = new WizDeviceRelocator(Immediately, store);
+        Thread? queued = null;
+        relocator.BeforeWrite = () =>
+        {
+            relocator.BeforeWrite = null;
+            found = "192.168.1.46";
+            queued = new Thread(() => relocator.RelocateAsync(device, CancellationToken.None).GetAwaiter().GetResult());
+            queued.Start();
+            Assert.True(SpinWait.SpinUntil(() => queued.ThreadState.HasFlag(ThreadState.WaitSleepJoin), TimeSpan.FromSeconds(5)));
+        };
+        var searched = false;
+        relocator.Relocated += (_, _) =>
+        {
+            if (searched)
+            {
+                return;
+            }
+
+            // The first save has finished; a search started now finds the device there and clears its mark.
+            searched = true;
+            found = "192.168.1.20";
+            relocator.RelocateAsync(device, CancellationToken.None).GetAwaiter().GetResult();
+            Assert.True(relocator.IsStale(device));
+        };
+
+        await relocator.RelocateAsync(device, CancellationToken.None);
+
+        Assert.True(queued!.Join(TimeSpan.FromSeconds(5)));
+        Assert.True(relocator.IsStale(device));
+    }
+
+    [Fact]
     public async Task AnActionThatFindsAnAddressAnotherEventSawTheDeviceLeave_DoesNotSendThere()
     {
         using var left = new FakeWizDevice((_, _) => null);

@@ -55,6 +55,9 @@ public sealed class WizDeviceRelocator
     private readonly ConcurrentDictionary<(Guid Id, string Ip, string? Mac), long> stale = new();
     private long markings;
 
+    // How many moves from each address are queued or being saved; it stays stale until the last has finished.
+    private readonly ConcurrentDictionary<(Guid Id, string Ip, string? Mac), int> moving = new();
+
     /// <summary>Runs just after <see cref="IsStale"/> reads the mark, so a test can act before the caller does.</summary>
     internal Action? AfterStaleRead { get; set; }
 
@@ -72,9 +75,19 @@ public sealed class WizDeviceRelocator
     /// <returns>True until the device is found back at this address; false for a record with another address or MAC.</returns>
     public bool IsStale(WizDevice device)
     {
-        var marked = stale.ContainsKey(Binding(device));
+        var marked = IsMarked(device);
         AfterStaleRead?.Invoke();
         return marked;
+    }
+
+    /// <summary>The check behind <see cref="IsStale"/>.</summary>
+    /// <param name="device">The device as listed.</param>
+    /// <returns>True while a move from this address is unfinished, or its mark hasn't been cleared.</returns>
+    private bool IsMarked(WizDevice device)
+    {
+        // Moves first: a save marks the address before it stops counting as one.
+        var binding = Binding(device);
+        return (moving.TryGetValue(binding, out var count) && count > 0) || stale.ContainsKey(binding);
     }
 
     /// <summary>Looks for <paramref name="device"/> at a new address, by its MAC address.</summary>
@@ -140,10 +153,20 @@ public sealed class WizDeviceRelocator
     /// <param name="moved">The device at its new address.</param>
     private void SaveAndReport(WizDevice searched, WizDevice moved)
     {
-        // Marked before waiting for the lock: the device has left this address however long the save is queued.
-        stale[Binding(searched)] = long.MaxValue;
+        // Counted before waiting for the lock: the device has left this address however long the save is queued.
+        var left = Binding(searched);
+        moving.AddOrUpdate(left, 1, (_, count) => count + 1);
         using var held = commit.EnterScope();
-        var result = Save(searched, moved);
+        SaveResult result;
+        try
+        {
+            result = Save(searched, moved);
+        }
+        finally
+        {
+            moving.AddOrUpdate(left, 0, (_, count) => count - 1);
+            moving.TryRemove(KeyValuePair.Create(left, 0));
+        }
 
         // Not reported when the move was refused: an open window must not adopt (and save) this move.
         if (result == SaveResult.Refused)
@@ -181,7 +204,7 @@ public sealed class WizDeviceRelocator
     /// <param name="device">The device at the address that was searched from.</param>
     private void ReportIfSaved(WizDevice device)
     {
-        var mayHoldAnother = !stale.ContainsKey(Binding(device))
+        var mayHoldAnother = !IsMarked(device)
             && unwritten.TryGetValue(device.Id, out var earlier)
             && earlier != device.IpAddress;
 
