@@ -219,15 +219,17 @@ public sealed class WizDeviceRelocatorTests : IDisposable
         Assert.Empty(old.Requests);
     }
 
-    [Fact]
-    public async Task AnOlderSearchFindingTheOldAddress_DoesNotClearANewerMark()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnOlderSearchFindingTheOldAddress_DoesNotClearTheMarkANewerSearchLeaves(bool newerSaves)
     {
         var device = StaleDevice("192.168.1.20", "192.168.1.45");
         var release = new TaskCompletionSource();
         var searches = 0;
         async IAsyncEnumerable<WizDiscoveredDevice> Gated(TimeSpan window, [EnumeratorCancellation] CancellationToken ct)
         {
-            var older = ++searches == 1;
+            var older = ++searches == 2;
             if (older)
             {
                 await release.Task;
@@ -237,7 +239,13 @@ public sealed class WizDeviceRelocatorTests : IDisposable
         }
 
         var relocator = new WizDeviceRelocator(Gated, store);
+        await relocator.RelocateAsync(device, CancellationToken.None); // Marks it, so the older search has a mark to clear.
         var olderSearch = relocator.RelocateAsync(device, CancellationToken.None);
+        if (newerSaves)
+        {
+            store.Save(new ActionsConfig { Devices = [device] }); // The other entry no longer has the new address.
+        }
+
         await relocator.RelocateAsync(device, CancellationToken.None);
         release.SetResult();
         await olderSearch;

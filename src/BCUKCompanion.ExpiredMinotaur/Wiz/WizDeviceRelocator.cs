@@ -156,7 +156,8 @@ public sealed class WizDeviceRelocator
         }
 
         // A mark stays after a later save: an event already searching must not take the old address for good.
-        if (!allowed || failed)
+        // An existing mark is renumbered even on success, so a search older than this one can't clear it.
+        if (!allowed || failed || stale.ContainsKey(Binding(searched)))
         {
             stale[Binding(searched)] = Interlocked.Increment(ref markings);
         }
