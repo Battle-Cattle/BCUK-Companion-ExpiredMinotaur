@@ -243,15 +243,19 @@ public sealed class WizEffectRunnerTests
         WizEffectRunner? runner = null;
         Task<WizEffectOutcome>? second = null;
         using var cancel = new CancellationTokenSource();
+        var turns = 0;
         runner = new WizEffectRunner(device.CreateClient(), clock)
         {
             FinalStateTimeout = TimeSpan.FromMilliseconds(100),
+            RunPlayed = () => second ??= runner?.RunAsync(device.IpAddress, Blink(1), cancel.Token),
 
-            // The newer effect takes its place in the queue, then is cancelled before its turn.
-            RunPlayed = () =>
+            // The newer effect is still alive when the first finishes, and is cancelled as its turn comes.
+            RunStarting = () =>
             {
-                second ??= runner?.RunAsync(device.IpAddress, Blink(1), cancel.Token);
-                cancel.Cancel();
+                if (Interlocked.Increment(ref turns) == 2)
+                {
+                    cancel.Cancel();
+                }
             },
         };
 
@@ -260,6 +264,37 @@ public sealed class WizEffectRunnerTests
         Assert.Equal(WizEffectOutcome.FinalStateNotConfirmed, first);
         Assert.NotNull(second);
         Assert.Equal(WizEffectOutcome.Cancelled, await second.WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
+    [Fact]
+    public async Task RunAsync_ReplacedByOneThatIsItselfReplaced_CountsAsCancelled()
+    {
+        using var device = new FakeWizDevice((_, _) => null);
+        WizEffectRunner? runner = null;
+        Task<WizEffectOutcome>? second = null;
+        Task<WizEffectOutcome>? third = null;
+        runner = new WizEffectRunner(device.CreateClient(), clock)
+        {
+            FinalStateTimeout = TimeSpan.FromMilliseconds(100),
+
+            // The second never plays, but the third, which replaces it, does.
+            RunPlayed = () =>
+            {
+                if (second is null)
+                {
+                    second = runner?.RunAsync(device.IpAddress, Blink(1));
+                    third = runner?.RunAsync(device.IpAddress, Blink(1));
+                }
+            },
+        };
+
+        var first = await runner.RunAsync(device.IpAddress, Blink(1)).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(WizEffectOutcome.Cancelled, first);
+        Assert.NotNull(second);
+        Assert.NotNull(third);
+        Assert.Equal(WizEffectOutcome.Cancelled, await second.WaitAsync(TimeSpan.FromSeconds(10)));
+        await third.WaitAsync(TimeSpan.FromSeconds(10));
     }
 
     [Fact]

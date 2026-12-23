@@ -55,6 +55,9 @@ public sealed class WizEffectRunner
     /// </summary>
     internal TimeSpan FinalStateTimeout { get; init; } = TimeSpan.FromSeconds(2);
 
+    /// <summary>Called as a run's turn comes, before it plays; tests use it to cancel one right there.</summary>
+    internal Action? RunStarting { get; init; }
+
     /// <summary>Called once a run has played, before it's forgotten; tests use it to start a newer one there.</summary>
     internal Action? RunPlayed { get; init; }
 
@@ -87,7 +90,7 @@ public sealed class WizEffectRunner
         var run = new Run(stop);
         var address = Normalize(ipAddress);
         var previous = Replace(address, run);
-        var replaced = false;
+        Run? newer = null;
         WizEffectOutcome outcome;
         try
         {
@@ -101,11 +104,19 @@ public sealed class WizEffectRunner
         }
         finally
         {
-            replaced = await FinishAsync(address, run).ConfigureAwait(false);
+            newer = await FinishAsync(address, run).ConfigureAwait(false);
+
+            // If this one never played, whatever replaced it decides for the run waiting on it.
+            run.Plays.TrySetResult(newer is not null && await newer.Plays.Task.ConfigureAwait(false));
         }
 
-        // A newer effect has the device now, so this one's unconfirmed final state no longer matters.
-        return replaced && outcome == WizEffectOutcome.FinalStateNotConfirmed ? WizEffectOutcome.Cancelled : outcome;
+        if (outcome != WizEffectOutcome.FinalStateNotConfirmed || newer is null)
+        {
+            return outcome;
+        }
+
+        // Once a newer effect plays, this one's unconfirmed final state no longer matters.
+        return await newer.Plays.Task.ConfigureAwait(false) ? WizEffectOutcome.Cancelled : outcome;
     }
 
     /// <summary>
@@ -183,11 +194,13 @@ public sealed class WizEffectRunner
     /// <returns>A task completing with how the effect ended.</returns>
     private async Task<WizEffectOutcome> PlayInTurnAsync(string address, WizEffect effect, Run run)
     {
+        RunStarting?.Invoke();
         if (run.Stop.IsCancellationRequested)
         {
             return WizEffectOutcome.Cancelled;
         }
 
+        run.Plays.TrySetResult(true);
         return await PlayAsync(address, effect, run.Stop.Token).ConfigureAwait(false);
     }
 
@@ -195,28 +208,26 @@ public sealed class WizEffectRunner
     /// <param name="address">The device's address from <see cref="Normalize"/>.</param>
     /// <param name="run">The run that's over.</param>
     /// <returns>
-    /// A task completing, once any cancellation of the run is done with its token source, with whether a newer run
-    /// is waiting to take over the device.
+    /// A task completing, once any cancellation of the run is done with its token source, with the newer run for
+    /// the address, or null if there's none.
     /// </returns>
-    private async Task<bool> FinishAsync(string address, Run run)
+    private async Task<Run?> FinishAsync(string address, Run run)
     {
-        bool replaced;
+        Run? newer;
         lock (gate)
         {
-            // Checked and removed in one step, so a newer run can't slip in between.
-            var newest = latest.GetValueOrDefault(address);
-            if (newest == run)
+            // Read and removed in one step, so a newer run can't slip in between.
+            newer = latest.GetValueOrDefault(address);
+            if (newer == run)
             {
                 latest.Remove(address);
+                newer = null;
             }
-
-            // One already cancelled will send nothing, so it doesn't take the device over.
-            replaced = newest is not null && newest != run && !newest.Stop.IsCancellationRequested;
         }
 
         await run.Stopping.ConfigureAwait(false);
         run.Finished.SetResult();
-        return replaced;
+        return newer;
     }
 
     /// <summary>Sends the frames, then the final state however they ended.</summary>
@@ -303,6 +314,11 @@ public sealed class WizEffectRunner
 
         /// <summary>Completes once the cancellation a newer run asked for has been delivered.</summary>
         public Task Stopping { get; set; } = Task.CompletedTask;
+
+        /// <summary>
+        /// Completes with whether this run, or one that replaced it before its turn, went on to play.
+        /// </summary>
+        public TaskCompletionSource<bool> Plays { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         /// <summary>Completes once the run will send nothing more.</summary>
         public TaskCompletionSource Finished { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
