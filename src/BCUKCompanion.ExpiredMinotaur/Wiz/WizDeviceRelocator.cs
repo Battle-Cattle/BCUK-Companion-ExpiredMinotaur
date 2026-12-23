@@ -278,7 +278,9 @@ public sealed class WizDeviceRelocator
         // The device has left this address, whether or not the write works. No search can clear the mark
         // while the write is pending, nor, once it's numbered, one that started before the write finished.
         stale[Binding(searched)] = long.MaxValue;
-        var allowed = true;
+
+        // Only true once the saved record has been checked: reading the file can fail first.
+        var allowed = false;
         try
         {
             BeforeWrite?.Invoke();
