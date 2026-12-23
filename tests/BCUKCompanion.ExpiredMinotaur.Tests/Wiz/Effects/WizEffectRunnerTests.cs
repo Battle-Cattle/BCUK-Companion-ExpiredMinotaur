@@ -171,6 +171,16 @@ public sealed class WizEffectRunnerTests
         Assert.DoesNotContain(Off, device.Requests);
     }
 
+    [Fact]
+    public async Task RunAsync_TextThatIsNotAnAddress_ReportsTheFinalStateUnconfirmed()
+    {
+        using var device = new FakeWizDevice((_, _) => Success);
+
+        var outcome = await Runner(device).RunAsync("not-an-address", Blink(1)).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(WizEffectOutcome.FinalStateNotConfirmed, outcome);
+    }
+
     [Theory]
     [InlineData("127.1")]
     [InlineData("::ffff:127.0.0.1")]
