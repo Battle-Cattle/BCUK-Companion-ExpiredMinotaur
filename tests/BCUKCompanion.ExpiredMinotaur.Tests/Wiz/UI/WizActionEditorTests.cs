@@ -6,6 +6,9 @@ using BCUKCompanion.ExpiredMinotaur.Wiz;
 using BCUKCompanion.ExpiredMinotaur.Wiz.Actions;
 using BCUKCompanion.ExpiredMinotaur.Wiz.UI;
 using Xunit;
+using Color = System.Windows.Media.Color;
+using ComboBox = System.Windows.Controls.ComboBox;
+using TextBox = System.Windows.Controls.TextBox;
 
 namespace BCUKCompanion.ExpiredMinotaur.Tests.Wiz.UI;
 
@@ -22,6 +25,10 @@ public sealed class WizActionEditorTests
         new WizSetBrightnessAction { DeviceId = ColorLight.Id, Brightness = 40 },
         new WizSetColorAction { DeviceId = ColorLight.Id, R = 10, G = 20, B = 30 },
         new WizSetColorTemperatureAction { DeviceId = ColorLight.Id, ColorTemperatureKelvin = 3000 },
+        new WizFlashAction { DeviceId = ColorLight.Id, Color = new WizRgb(10, 20, 30), Rate = 2.5, DurationSeconds = 0.5 },
+        new WizFlashAction { DeviceId = ColorLight.Id, Temperature = 2700, End = WizFlashEnd.FlashColor },
+        new WizFlashAction { DeviceId = ColorLight.Id },
+        new WizFlashAction { DeviceId = Plug.Id, Rate = 0.5, DurationSeconds = 10 },
     ];
 
     [SkippableTheory]
@@ -88,7 +95,7 @@ public sealed class WizActionEditorTests
             kindCombo.SelectedIndex = 1; // TurnOff
             deviceCombo.SelectedItem = Plug;
 
-            Assert.Equal(["TurnOn", "TurnOff", "Toggle"], kindCombo.Items.Cast<object>().Select(o => o.ToString()));
+            Assert.Equal(["TurnOn", "TurnOff", "Toggle", "Flash"], kindCombo.Items.Cast<object>().Select(o => o.ToString()));
             Assert.Equal("TurnOff", kindCombo.SelectedItem?.ToString());
         });
     }
@@ -128,6 +135,108 @@ public sealed class WizActionEditorTests
 
             editor.Load(new WizSetColorTemperatureAction { DeviceId = ColorLight.Id, ColorTemperatureKelvin = 2700 });
             Assert.Contains("2700K", WpfTest.Texts(editor.View));
+        });
+    }
+
+    [SkippableFact]
+    public void Flash_ShowsItsFields_AndTheSlidersForWhatItFlashesWith()
+    {
+        WindowsOnly.Skip();
+        WpfTest.Run(() =>
+        {
+            var editor = new WizActionEditor([ColorLight, Plug]);
+            editor.Load(new WizFlashAction { DeviceId = ColorLight.Id, Color = new WizRgb(1, 2, 3) });
+
+            var lightCombo = WpfTest.All<ComboBox>(editor.View).ElementAt(2);
+            Assert.Equal(["Current color", "Color", "White"], lightCombo.Items.Cast<object>().Select(o => o.ToString()));
+            Assert.Equal(3, WpfTest.All<Slider>(editor.View).Count(IsShown));
+
+            lightCombo.SelectedIndex = 2; // White
+            Assert.Single(WpfTest.All<Slider>(editor.View), IsShown);
+
+            WpfTest.All<ComboBox>(editor.View).First().SelectedItem = Plug;
+            Assert.Equal(["Current color"], lightCombo.Items.Cast<object>().Select(o => o.ToString()));
+            Assert.DoesNotContain(WpfTest.All<Slider>(editor.View), IsShown);
+        });
+    }
+
+    [SkippableTheory]
+    [InlineData("fast", "5", "Enter the flash rate and duration as numbers.")]
+    [InlineData("9", "5", "Flash rate must be between 0.1 and 3.3 per second.")]
+    [InlineData("1", "90", "Flash duration must be between 0.15 and 60 seconds.")]
+    public void Flash_SaysWhatIsWrongWithItsNumbers(string rate, string duration, string message)
+    {
+        WindowsOnly.Skip();
+        WpfTest.Run(() =>
+        {
+            var editor = new WizActionEditor([ColorLight]);
+            editor.Load(new WizFlashAction { DeviceId = ColorLight.Id });
+            var boxes = WpfTest.All<TextBox>(editor.View).ToList();
+
+            boxes[0].Text = rate;
+            boxes[1].Text = duration;
+
+            Assert.Contains(message, WpfTest.Texts(editor.View));
+        });
+    }
+
+    [SkippableFact]
+    public void Flash_WithAColorItsLightCannotShow_AsksBeforeChangingIt()
+    {
+        WindowsOnly.Skip();
+        WpfTest.Run(() =>
+        {
+            var dimmer = new WizDevice(Guid.NewGuid(), "Hall", "192.168.1.23", WizDeviceType.Light, false, false, true);
+            var editor = new WizActionEditor([dimmer]);
+            editor.Load(new WizFlashAction { DeviceId = dimmer.Id, Color = new WizRgb(1, 2, 3) });
+
+            Assert.Null(editor.TryBuild(out var error));
+            Assert.Equal("Choose what to flash with.", error);
+
+            WpfTest.All<ComboBox>(editor.View).ElementAt(2).SelectedIndex = 0;
+            Assert.Null(Assert.IsType<WizFlashAction>(editor.TryBuild(out _)).Color);
+        });
+    }
+
+    [SkippableFact]
+    public void Flash_OnAPlugWithAStoredColor_IsBuiltWithoutIt()
+    {
+        WindowsOnly.Skip();
+        WpfTest.Run(() =>
+        {
+            var editor = new WizActionEditor([Plug]);
+            editor.Load(new WizFlashAction { DeviceId = Plug.Id, Color = new WizRgb(1, 2, 3) });
+
+            Assert.Null(Assert.IsType<WizFlashAction>(editor.TryBuild(out _)).Color);
+        });
+    }
+
+    [SkippableFact]
+    public void Flash_WithAnUnknownEnd_AsksForOne()
+    {
+        WindowsOnly.Skip();
+        WpfTest.Run(() =>
+        {
+            var editor = new WizActionEditor([ColorLight]);
+            editor.Load(new WizFlashAction { DeviceId = ColorLight.Id, End = (WizFlashEnd)7 });
+
+            Assert.Null(editor.TryBuild(out var error));
+            Assert.Equal("Choose what the flash leaves the device showing.", error);
+        });
+    }
+
+    [SkippableFact]
+    public void Flash_WithTextForANumber_IsNotBuilt()
+    {
+        WindowsOnly.Skip();
+        WpfTest.Run(() =>
+        {
+            var editor = new WizActionEditor([ColorLight]);
+            editor.Load(new WizFlashAction { DeviceId = ColorLight.Id });
+            WpfTest.All<TextBox>(editor.View).First().Text = string.Empty;
+
+            Assert.Null(editor.TryBuild(out var error));
+            Assert.Equal("Enter the flash rate and duration as numbers.", error);
         });
     }
 

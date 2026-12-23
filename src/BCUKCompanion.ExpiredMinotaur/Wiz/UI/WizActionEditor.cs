@@ -33,8 +33,10 @@ public sealed class WizActionEditor : EventActionEditor
     private static readonly WizActionKindOption SetColorOption = new(WizSetColorAction.ActionKind, "SetColor");
     private static readonly WizActionKindOption SetColorTemperatureOption = new(WizSetColorTemperatureAction.ActionKind, "SetColorTemperature");
 
+    private static readonly WizActionKindOption FlashOption = new(WizFlashAction.ActionKind, "Flash");
+
     private static readonly WizActionKindOption[] AllWizKinds =
-        [TurnOnOption, TurnOffOption, ToggleOption, SetBrightnessOption, SetColorOption, SetColorTemperatureOption];
+        [TurnOnOption, TurnOffOption, ToggleOption, SetBrightnessOption, SetColorOption, SetColorTemperatureOption, FlashOption];
 
     private readonly IReadOnlyList<WizDevice> devices;
 
@@ -55,6 +57,8 @@ public sealed class WizActionEditor : EventActionEditor
     private readonly Slider colorTempSlider = new() { Minimum = WizLightSettingAction.ColorTemperatureSetting.Channels[0].Min, Maximum = WizLightSettingAction.ColorTemperatureSetting.Channels[0].Max, Value = 4000, TickFrequency = 100, IsSnapToTickEnabled = true };
     private readonly TextBlock colorTempValueText = new();
 
+    private readonly WizFlashPanel flash = new();
+
     /// <summary>Creates the editor, preselecting the first device if there is one.</summary>
     /// <param name="devices">The configured Wiz devices an action can target.</param>
     public WizActionEditor(IReadOnlyList<WizDevice> devices)
@@ -63,9 +67,14 @@ public sealed class WizActionEditor : EventActionEditor
 
         deviceCombo.ItemsSource = devices;
         deviceCombo.DisplayMemberPath = nameof(WizDevice.Name);
-        deviceCombo.SelectionChanged += (_, _) => RefreshWizKinds();
+        deviceCombo.SelectionChanged += (_, _) =>
+        {
+            flash.SetDevice(SelectedDevice);
+            RefreshWizKinds();
+        };
 
         wizKindCombo.SelectionChanged += (_, _) => RefreshParameterPanelVisibility();
+        flash.LightChanged += RefreshParameterPanelVisibility;
 
         brightnessSlider.ValueChanged += (_, _) => brightnessValueText.Text = $"{(int)brightnessSlider.Value}%";
         brightnessValueText.Text = $"{(int)brightnessSlider.Value}%";
@@ -122,8 +131,10 @@ public sealed class WizActionEditor : EventActionEditor
                     Children = { new TextBlock { Text = "Wiz action" }, wizKindCombo },
                 },
                 brightnessPanel,
+                flash.LightView,
                 colorPanel,
                 colorTempPanel,
+                flash.TimingView,
             },
         };
 
@@ -162,6 +173,7 @@ public sealed class WizActionEditor : EventActionEditor
     {
         var wiz = (WizDeviceActionBase)action;
         deviceCombo.SelectedItem = devices.FirstOrDefault(d => d.Id == wiz.DeviceId);
+        flash.SetDevice(SelectedDevice);
         RefreshWizKinds();
         wizKindCombo.SelectedItem = (wizKindCombo.ItemsSource as IEnumerable<WizActionKindOption>)
             ?.FirstOrDefault(o => o.Kind == wiz.Kind);
@@ -179,12 +191,36 @@ public sealed class WizActionEditor : EventActionEditor
             case WizSetColorTemperatureAction colorTemp:
                 colorTempSlider.Value = colorTemp.ColorTemperatureKelvin;
                 break;
+            case WizFlashAction flashing:
+                LoadFlash(flashing);
+                break;
+        }
+    }
+
+    /// <summary>Shows a flash's fields, moving the sliders to its colour or temperature.</summary>
+    /// <param name="action">The flash being edited.</param>
+    private void LoadFlash(WizFlashAction action)
+    {
+        flash.Load(action);
+        if (action.Color is { } color)
+        {
+            rSlider.Value = color.R;
+            gSlider.Value = color.G;
+            bSlider.Value = color.B;
+        }
+
+        if (action.Temperature is { } kelvin)
+        {
+            colorTempSlider.Value = kelvin;
         }
     }
 
     /// <summary>Builds the selected kind of action for the selected device.</summary>
     /// <param name="error">Why no action could be built, when null is returned.</param>
-    /// <returns>A new action of the selected kind for the selected device, or null if no device or kind is selected.</returns>
+    /// <returns>
+    /// A new action of the selected kind for the selected device, or null if no device or kind is selected or a
+    /// field can't be read.
+    /// </returns>
     public override IEventAction? TryBuild(out string? error)
     {
         if (SelectedDevice is not { } device)
@@ -199,6 +235,12 @@ public sealed class WizActionEditor : EventActionEditor
         }
 
         error = null;
+        if (option.Kind == FlashOption.Kind)
+        {
+            var color = new WizRgb((byte)rSlider.Value, (byte)gSlider.Value, (byte)bSlider.Value);
+            return flash.TryBuild(device.Id, color, (int)colorTempSlider.Value, out error);
+        }
+
         return option.Kind switch
         {
             WizTurnOnAction.ActionKind => new WizTurnOnAction { DeviceId = device.Id },
@@ -231,10 +273,18 @@ public sealed class WizActionEditor : EventActionEditor
     private void RefreshParameterPanelVisibility()
     {
         var kind = (wizKindCombo.SelectedItem as WizActionKindOption)?.Kind;
-        brightnessPanel.Visibility = kind == SetBrightnessOption.Kind ? Visibility.Visible : Visibility.Collapsed;
-        colorPanel.Visibility = kind == SetColorOption.Kind ? Visibility.Visible : Visibility.Collapsed;
-        colorTempPanel.Visibility = kind == SetColorTemperatureOption.Kind ? Visibility.Visible : Visibility.Collapsed;
+        var flashing = kind == FlashOption.Kind;
+        brightnessPanel.Visibility = Show(kind == SetBrightnessOption.Kind);
+        colorPanel.Visibility = Show(kind == SetColorOption.Kind || (flashing && flash.Light == WizFlashLight.Color));
+        colorTempPanel.Visibility = Show(kind == SetColorTemperatureOption.Kind || (flashing && flash.Light == WizFlashLight.White));
+        flash.LightView.Visibility = Show(flashing);
+        flash.TimingView.Visibility = Show(flashing);
     }
+
+    /// <summary>The visibility for a part of the editor.</summary>
+    /// <param name="shown">Whether the selected kind uses it.</param>
+    /// <returns>Visible, or collapsed so it takes no room.</returns>
+    private static Visibility Show(bool shown) => shown ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>Width of the label column left of every slider.</summary>
     private const double SliderLabelColumnWidth = 16;
