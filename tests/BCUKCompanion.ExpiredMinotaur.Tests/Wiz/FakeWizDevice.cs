@@ -12,7 +12,10 @@ namespace BCUKCompanion.ExpiredMinotaur.Tests.Wiz;
 /// </summary>
 internal sealed class FakeWizDevice : IDisposable
 {
+    private const string DrainMarker = "drain";
+
     private readonly UdpClient socket;
+    private TaskCompletionSource drained = new();
     private readonly CancellationTokenSource stop = new();
     private readonly Task loop;
 
@@ -39,6 +42,20 @@ internal sealed class FakeWizDevice : IDisposable
 
     public void Send(string text, IPEndPoint to) => socket.Send(Encoding.UTF8.GetBytes(text), to);
 
+    /// <summary>
+    /// Completes once everything sent to the device before this call is in <see cref="Requests"/>.
+    /// Loopback datagrams queue in the order they're sent, so a marker sent now is read after them.
+    /// </summary>
+    public async Task DrainAsync()
+    {
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        drained = done;
+        using var sender = new UdpClient();
+        var bytes = Encoding.UTF8.GetBytes(DrainMarker);
+        sender.Send(bytes, new IPEndPoint(IPAddress.Parse(IpAddress), Port));
+        await done.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
     private async Task ListenAsync()
     {
         while (!stop.IsCancellationRequested)
@@ -58,6 +75,12 @@ internal sealed class FakeWizDevice : IDisposable
             }
 
             var request = Encoding.UTF8.GetString(received.Buffer);
+            if (request == DrainMarker)
+            {
+                drained.TrySetResult();
+                continue;
+            }
+
             Requests.Enqueue(request);
             var reply = Reply(request, Requests.Count);
             if (reply is not null)

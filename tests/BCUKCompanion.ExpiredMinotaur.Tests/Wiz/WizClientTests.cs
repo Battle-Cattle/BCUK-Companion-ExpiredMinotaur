@@ -13,6 +13,26 @@ public sealed class WizClientTests
     private static readonly TimeSpan ShortTimeout = TimeSpan.FromMilliseconds(600);
 
     [Fact]
+    public async Task FakeDevice_DrainAsync_WaitsForRequestsStillQueued()
+    {
+        // A device that's slow to answer, so the later datagrams are still unread when the sends return.
+        using var device = new FakeWizDevice((_, _) =>
+        {
+            Thread.Sleep(100);
+            return null;
+        });
+        var to = new IPEndPoint(IPAddress.Loopback, device.Port);
+        for (var i = 0; i < 3; i++)
+        {
+            device.Send("request", to);
+        }
+
+        await device.DrainAsync();
+
+        Assert.Equal(3, device.Requests.Count);
+    }
+
+    [Fact]
     public async Task SetPilotAsync_SendsSetPilotWithTheParams_AndReportsSuccess()
     {
         using var device = new FakeWizDevice((_, _) => Success);
@@ -40,6 +60,7 @@ public sealed class WizClientTests
         var ok = await device.CreateClient().SetPilotAsync(device.IpAddress, new { state = false }, TimeSpan.FromSeconds(3));
 
         Assert.True(ok);
+        await device.DrainAsync();
         Assert.Equal(3, device.Requests.Count);
     }
 
@@ -51,6 +72,7 @@ public sealed class WizClientTests
         var ok = await device.CreateClient().SetPilotAsync(device.IpAddress, new { state = true }, ShortTimeout);
 
         Assert.False(ok);
+        await device.DrainAsync();
         Assert.Equal(3, device.Requests.Count);
     }
 
@@ -60,6 +82,7 @@ public sealed class WizClientTests
         using var device = new FakeWizDevice((_, _) => Success);
 
         Assert.False(await device.CreateClient().SetPilotAsync("not an ip", new { state = true }, ShortTimeout));
+        await device.DrainAsync();
         Assert.Empty(device.Requests);
     }
 
@@ -243,7 +266,7 @@ public sealed class WizClientTests
         // A generous window, so a stalled sender still gets all its requests out.
         await Discover(client, TimeSpan.FromSeconds(3));
 
-        Assert.True(SpinWait.SpinUntil(() => device.Requests.Count >= 3, TimeSpan.FromSeconds(5)));
+        await device.DrainAsync();
         Assert.Equal(3, device.Requests.Count);
         Assert.Equal([TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1)], waits);
     }
@@ -264,8 +287,8 @@ public sealed class WizClientTests
         var found = await Discover(client, TimeSpan.FromSeconds(3));
 
         // The listeners record on their own tasks, so they can lag behind the end of the window.
-        Assert.True(SpinWait.SpinUntil(() => first.Requests.Count >= 3 && second.Requests.Count >= 3, TimeSpan.FromSeconds(5)));
-        Assert.False(SpinWait.SpinUntil(() => first.Requests.Count > 3 || second.Requests.Count > 3, TimeSpan.FromMilliseconds(200)));
+        await first.DrainAsync();
+        await second.DrainAsync();
         Assert.Equal(3, first.Requests.Count);
         Assert.Equal(3, second.Requests.Count);
         Assert.Equal(["127.0.0.1", "127.0.0.2"], found.Select(d => d.IpAddress).Order());
@@ -292,8 +315,7 @@ public sealed class WizClientTests
         // A generous window: on a busy machine the replies can run late.
         var found = await Discover(client, TimeSpan.FromSeconds(3));
 
-        Assert.True(SpinWait.SpinUntil(() => device.Requests.Count >= 6, TimeSpan.FromSeconds(5)));
-        Assert.False(SpinWait.SpinUntil(() => device.Requests.Count > 6, TimeSpan.FromMilliseconds(200)));
+        await device.DrainAsync();
         Assert.Equal(6, device.Requests.Count);
         Assert.Single(found);
     }
