@@ -47,7 +47,7 @@ public sealed class WizDeviceRelocator
     /// Another device may hold it by now, so search again before sending there.
     /// </summary>
     /// <param name="device">The device as listed.</param>
-    /// <returns>True until the device is saved at a new address or found back at this one, or the record changes.</returns>
+    /// <returns>True until the device is found back at this address; false for a record with another address or MAC.</returns>
     public bool IsStale(WizDevice device) => stale.ContainsKey(Binding(device));
 
     /// <summary>Looks for <paramref name="device"/> at a new address, by its MAC address.</summary>
@@ -139,11 +139,8 @@ public sealed class WizDeviceRelocator
             Debug.WriteLine($"Couldn't save Wiz device '{moved.Name}' at its new address {moved.IpAddress}: {ex.Message}");
         }
 
-        if (allowed && !failed)
-        {
-            stale.TryRemove(Binding(searched), out _);
-        }
-        else
+        // A mark stays after a later save: an event already searching must not take the old address for good.
+        if (!allowed || failed)
         {
             stale[Binding(searched)] = true;
         }

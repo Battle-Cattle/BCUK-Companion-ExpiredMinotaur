@@ -203,7 +203,24 @@ public sealed class WizDeviceRelocatorTests : IDisposable
     }
 
     [Fact]
-    public async Task AStaleAddress_IsClearedOnceTheNewOneCanBeSaved()
+    public async Task AnEventThatListedTheOldAddress_DoesNotSendThereAfterAnotherSavedTheNewOne()
+    {
+        using var old = new FakeWizDevice((_, _) => """{"result":{"success":true}}""");
+        var device = StaleDevice(old.IpAddress, "127.0.0.2");
+        var relocator = Relocator();
+        await relocator.RelocateAsync(device, CancellationToken.None);
+        var context = new WizActionContext(old.CreateClient(), [device], relocator);
+
+        store.Save(new ActionsConfig { Devices = [device] });
+        await relocator.RelocateAsync(device, CancellationToken.None);
+        answering.Clear();
+
+        Assert.False(await new WizTurnOnAction { DeviceId = device.Id }.ExecuteAsync(context, CancellationToken.None));
+        Assert.Empty(old.Requests);
+    }
+
+    [Fact]
+    public async Task AStaleAddress_StaysMarkedAfterTheNewOneIsSaved()
     {
         var device = StaleDevice("192.168.1.20", "192.168.1.45");
         var relocator = Relocator();
@@ -214,7 +231,7 @@ public sealed class WizDeviceRelocatorTests : IDisposable
         store.Save(new ActionsConfig { Devices = [device] });
         await relocator.RelocateAsync(device, CancellationToken.None);
 
-        Assert.False(relocator.IsStale(device));
+        Assert.True(relocator.IsStale(device));
         Assert.Equal("192.168.1.45", Assert.Single(store.Load().Devices).IpAddress);
     }
 
