@@ -40,7 +40,12 @@ public sealed class WizDeviceRelocator
     }
 
     // Addresses a device was found to have left but that are still in the config, for the life of the app.
-    private readonly ConcurrentDictionary<(Guid Id, string Ip, string? Mac), bool> stale = new();
+    // Each value numbers the marking, so a search only clears the mark that was there when it started.
+    private readonly ConcurrentDictionary<(Guid Id, string Ip, string? Mac), long> stale = new();
+    private long markings;
+
+    /// <summary>Runs just after <see cref="IsStale"/> reads the mark, so a test can act before the caller does.</summary>
+    internal Action? AfterStaleRead { get; set; }
 
     /// <summary>
     /// Whether the device's address is known to be out of date because its new one couldn't be saved.
@@ -48,7 +53,12 @@ public sealed class WizDeviceRelocator
     /// </summary>
     /// <param name="device">The device as listed.</param>
     /// <returns>True until the device is found back at this address; false for a record with another address or MAC.</returns>
-    public bool IsStale(WizDevice device) => stale.ContainsKey(Binding(device));
+    public bool IsStale(WizDevice device)
+    {
+        var marked = stale.ContainsKey(Binding(device));
+        AfterStaleRead?.Invoke();
+        return marked;
+    }
 
     /// <summary>Looks for <paramref name="device"/> at a new address, by its MAC address.</summary>
     /// <param name="device">The device that didn't answer at its saved address.</param>
@@ -61,6 +71,7 @@ public sealed class WizDeviceRelocator
     /// </returns>
     public async Task<WizDevice?> RelocateAsync(WizDevice device, CancellationToken cancellationToken)
     {
+        var wasMarked = stale.TryGetValue(Binding(device), out var marking);
         if (device.MacAddress is not { } mac
             || await FindAsync(mac, cancellationToken).ConfigureAwait(false) is not { } address)
         {
@@ -69,7 +80,12 @@ public sealed class WizDeviceRelocator
 
         if (address == device.IpAddress)
         {
-            stale.TryRemove(Binding(device), out _);
+            // Another search may have marked it again since this one started; that newer mark stays.
+            if (wasMarked)
+            {
+                stale.TryRemove(KeyValuePair.Create(Binding(device), marking));
+            }
+
             return null;
         }
 
@@ -142,7 +158,7 @@ public sealed class WizDeviceRelocator
         // A mark stays after a later save: an event already searching must not take the old address for good.
         if (!allowed || failed)
         {
-            stale[Binding(searched)] = true;
+            stale[Binding(searched)] = Interlocked.Increment(ref markings);
         }
 
         return allowed;

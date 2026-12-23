@@ -220,6 +220,50 @@ public sealed class WizDeviceRelocatorTests : IDisposable
     }
 
     [Fact]
+    public async Task AnOlderSearchFindingTheOldAddress_DoesNotClearANewerMark()
+    {
+        var device = StaleDevice("192.168.1.20", "192.168.1.45");
+        var release = new TaskCompletionSource();
+        var searches = 0;
+        async IAsyncEnumerable<WizDiscoveredDevice> Gated(TimeSpan window, [EnumeratorCancellation] CancellationToken ct)
+        {
+            var older = ++searches == 1;
+            if (older)
+            {
+                await release.Task;
+            }
+
+            yield return new WizDiscoveredDevice(older ? "192.168.1.20" : "192.168.1.45", "ESP25_SHRGB_01", Mac);
+        }
+
+        var relocator = new WizDeviceRelocator(Gated, store);
+        var olderSearch = relocator.RelocateAsync(device, CancellationToken.None);
+        await relocator.RelocateAsync(device, CancellationToken.None);
+        release.SetResult();
+        await olderSearch;
+
+        Assert.True(relocator.IsStale(device));
+    }
+
+    [Fact]
+    public async Task AMarkMadeJustAfterTheActionChecked_DoesNotCauseASecondSearch()
+    {
+        using var silent = new FakeWizDevice((_, _) => null);
+        var device = StaleDevice(silent.IpAddress, "127.0.0.2");
+        var relocator = Relocator();
+        relocator.AfterStaleRead = () =>
+        {
+            relocator.AfterStaleRead = null;
+            Task.Run(() => relocator.RelocateAsync(device, CancellationToken.None)).GetAwaiter().GetResult();
+        };
+        var context = new WizActionContext(silent.CreateClient(), store.Load().Devices, relocator);
+
+        await new WizTurnOnAction { DeviceId = device.Id }.ExecuteAsync(context, CancellationToken.None);
+
+        Assert.Equal(2, discoveries); // The other event's, and one for this action.
+    }
+
+    [Fact]
     public async Task AStaleAddress_StaysMarkedAfterTheNewOneIsSaved()
     {
         var device = StaleDevice("192.168.1.20", "192.168.1.45");

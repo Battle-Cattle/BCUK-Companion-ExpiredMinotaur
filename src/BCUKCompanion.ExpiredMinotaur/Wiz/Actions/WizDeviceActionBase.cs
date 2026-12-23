@@ -75,8 +75,8 @@ public abstract class WizDeviceActionBase : IEventAction
             throw new InvalidOperationException(InvalidIpMessage(device));
         }
 
-        var searchFirst = wiz.IsStale(device);
-        if (await TargetAsync(wiz, device, cancellationToken).ConfigureAwait(false) is not { } target)
+        var (target, searched) = await TargetAsync(wiz, device, cancellationToken).ConfigureAwait(false);
+        if (target is null)
         {
             return false;
         }
@@ -87,7 +87,7 @@ public abstract class WizDeviceActionBase : IEventAction
         }
 
         // One search per action: a second could toggle back a command that arrived but wasn't acknowledged.
-        if (searchFirst)
+        if (searched)
         {
             return false;
         }
@@ -101,21 +101,24 @@ public abstract class WizDeviceActionBase : IEventAction
     /// <param name="wiz">The Wiz context.</param>
     /// <param name="device">The device as listed.</param>
     /// <param name="cancellationToken">Ends any search early.</param>
-    /// <returns>A task whose result is the device to send to, or null when its address is out of date and it can't be found.</returns>
-    private static async Task<WizDevice?> TargetAsync(WizActionContext wiz, WizDevice device, CancellationToken cancellationToken)
+    /// <returns>
+    /// A task whose result is the device to send to (null when its address is out of date and it can't be found),
+    /// and whether it was searched for.
+    /// </returns>
+    private static async Task<(WizDevice? Target, bool Searched)> TargetAsync(WizActionContext wiz, WizDevice device, CancellationToken cancellationToken)
     {
         if (!wiz.IsStale(device))
         {
-            return device;
+            return (device, false);
         }
 
         if (await wiz.RelocateAsync(device, cancellationToken).ConfigureAwait(false) is { } found)
         {
-            return found;
+            return (found, true);
         }
 
         // Finding it back at the listed address clears the mark.
-        return wiz.IsStale(device) ? null : device;
+        return (wiz.IsStale(device) ? null : device, true);
     }
 
     /// <summary>The message for a device whose saved IP address can't be used.</summary>
