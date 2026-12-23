@@ -443,6 +443,67 @@ public sealed class WizDeviceRelocatorTests : IDisposable
     }
 
     [Fact]
+    public async Task ASecondSaveOfTheSameAddress_DoesNotStartUntilTheFirstHasFinished()
+    {
+        var device = SavedDevice("192.168.1.20");
+        answering.Add(new WizDiscoveredDevice("192.168.1.45", "ESP25_SHRGB_01", Mac));
+        var relocator = Relocator();
+        var writes = 0;
+        Thread? second = null;
+        relocator.BeforeWrite = () =>
+        {
+            if (Interlocked.Increment(ref writes) > 1)
+            {
+                return;
+            }
+
+            // Were both marked as pending at once, the first to finish would release the other's mark.
+            second = new Thread(() => relocator.RelocateAsync(device, CancellationToken.None).GetAwaiter().GetResult());
+            second.Start();
+            Assert.False(second.Join(TimeSpan.FromMilliseconds(500)));
+            Assert.Equal(1, Volatile.Read(ref writes));
+        };
+
+        await relocator.RelocateAsync(device, CancellationToken.None);
+        Assert.True(second!.Join(TimeSpan.FromSeconds(5)));
+
+        Assert.Equal(2, writes);
+        Assert.True(relocator.IsStale(device));
+    }
+
+    [Fact]
+    public async Task AReturnBeingReported_DoesNotUndoANewerUnwrittenMove()
+    {
+        var device = SavedDevice("192.168.1.20");
+        answering.Add(new WizDiscoveredDevice("192.168.1.45", "ESP25_SHRGB_01", Mac));
+        var relocator = Relocator();
+        var listed = new List<WizDevice> { device };
+        relocator.Relocated += (_, e) =>
+        {
+            if (WizDeviceList.WithRelocation(listed, e) is var (index, moved))
+            {
+                listed[index] = moved;
+            }
+        };
+        Directory.CreateDirectory(store.ConfigFilePath + ".tmp"); // Makes every write fail.
+        await relocator.RelocateAsync(device, CancellationToken.None);
+
+        Thread? newer = null;
+        relocator.BeforeReturnTaken = () =>
+        {
+            answering[0] = new WizDiscoveredDevice("192.168.1.46", "ESP25_SHRGB_01", Mac);
+            newer = new Thread(() => relocator.RelocateAsync(device, CancellationToken.None).GetAwaiter().GetResult());
+            newer.Start();
+            Assert.False(newer.Join(TimeSpan.FromMilliseconds(500)));
+        };
+        answering[0] = new WizDiscoveredDevice("192.168.1.20", "ESP25_SHRGB_01", Mac);
+        await relocator.RelocateAsync(device, CancellationToken.None);
+        Assert.True(newer!.Join(TimeSpan.FromSeconds(5)));
+
+        Assert.Equal("192.168.1.46", Assert.Single(listed).IpAddress);
+    }
+
+    [Fact]
     public async Task AnActionThatFindsAnAddressAnotherEventSawTheDeviceLeave_DoesNotSendThere()
     {
         using var left = new FakeWizDevice((_, _) => null);

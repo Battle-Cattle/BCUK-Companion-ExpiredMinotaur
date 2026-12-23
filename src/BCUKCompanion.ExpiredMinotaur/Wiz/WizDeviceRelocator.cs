@@ -58,6 +58,12 @@ public sealed class WizDeviceRelocator
     /// <summary>Runs just after <see cref="IsStale"/> reads the mark, so a test can act before the caller does.</summary>
     internal Action? AfterStaleRead { get; set; }
 
+    /// <summary>Runs after a save has marked the old address and before it writes, so a test can act in between.</summary>
+    internal Action? BeforeWrite { get; set; }
+
+    /// <summary>Runs as a return is about to be reported, so a test can act before the unwritten address is taken.</summary>
+    internal Action? BeforeReturnTaken { get; set; }
+
     /// <summary>
     /// Whether the device has been found somewhere other than this address, which the list may still show.
     /// Another device may hold it by now, so search again before sending there.
@@ -184,7 +190,13 @@ public sealed class WizDeviceRelocator
             && earlier != device.IpAddress;
 
         // A dispatch can search from an address a refused move found; only the saved one is reported back.
-        if (mayHoldAnother && IsSaved(device) && unwritten.TryRemove(device.Id, out var held))
+        if (!mayHoldAnother || !IsSaved(device))
+        {
+            return;
+        }
+
+        BeforeReturnTaken?.Invoke();
+        if (unwritten.TryRemove(device.Id, out var held))
         {
             Relocated?.Invoke(this, new WizDeviceRelocated(device.Id, device.IpAddress, device.IpAddress, held));
         }
@@ -229,6 +241,7 @@ public sealed class WizDeviceRelocator
         var allowed = true;
         try
         {
+            BeforeWrite?.Invoke();
             store.Update(config =>
             {
                 var index = config.Devices.FindIndex(d => d.Id == moved.Id);
