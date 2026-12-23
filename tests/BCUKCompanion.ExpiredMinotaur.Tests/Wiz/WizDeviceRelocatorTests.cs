@@ -445,7 +445,8 @@ public sealed class WizDeviceRelocatorTests : IDisposable
     public async Task AnAction_DoesNotSendToAnAddressAQueuedMoveHasLeft()
     {
         const string otherMac = "a8bb50445566";
-        using var left = new FakeWizDevice((_, _) => null);
+        // It would answer, so a command sent to it would succeed.
+        using var left = new FakeWizDevice((_, _) => """{"result":{"success":true}}""");
         var device = SavedDevice("192.168.1.20");
         var other = device with { Id = Guid.NewGuid(), IpAddress = left.IpAddress, MacAddress = otherMac };
         store.Save(new ActionsConfig { Devices = [device, other] });
@@ -468,6 +469,7 @@ public sealed class WizDeviceRelocatorTests : IDisposable
             var turnOn = new WizTurnOnAction { DeviceId = other.Id };
             Assert.False(turnOn.ExecuteAsync(context, CancellationToken.None).GetAwaiter().GetResult());
             Assert.Equal(searches + 1, discoveries);
+            Assert.Empty(left.Requests);
         };
 
         await relocator.RelocateAsync(device, CancellationToken.None);
