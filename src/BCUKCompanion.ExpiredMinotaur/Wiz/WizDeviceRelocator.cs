@@ -69,7 +69,19 @@ public sealed class WizDeviceRelocator
     /// reported through <see cref="Relocated"/>; it is neither when the saved record changed or was removed meanwhile
     /// or another entry has that address, and not saved if the file can't be written.
     /// </returns>
-    public async Task<WizDevice?> RelocateAsync(WizDevice device, CancellationToken cancellationToken)
+    public async Task<WizDevice?> RelocateAsync(WizDevice device, CancellationToken cancellationToken) =>
+        await LocateAsync(device, cancellationToken).ConfigureAwait(false) is { } found && found.IpAddress != device.IpAddress
+            ? found
+            : null;
+
+    /// <summary>
+    /// Searches like <see cref="RelocateAsync"/>, but also says when the device answered from the address
+    /// it already had, so a caller can tell that from not finding it.
+    /// </summary>
+    /// <param name="device">The device to look for.</param>
+    /// <param name="cancellationToken">Ends the search early.</param>
+    /// <returns>A task whose result is the device where this search found it, or null when it has no MAC address or wasn't found.</returns>
+    internal async Task<WizDevice?> LocateAsync(WizDevice device, CancellationToken cancellationToken)
     {
         var wasMarked = stale.TryGetValue(Binding(device), out var marking);
         if (device.MacAddress is not { } mac
@@ -86,7 +98,7 @@ public sealed class WizDeviceRelocator
                 stale.TryRemove(KeyValuePair.Create(Binding(device), marking));
             }
 
-            return null;
+            return device;
         }
 
         var moved = device with { IpAddress = address };

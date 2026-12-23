@@ -112,13 +112,12 @@ public abstract class WizDeviceActionBase : IEventAction
             return (device, false);
         }
 
-        if (await wiz.RelocateAsync(device, cancellationToken).ConfigureAwait(false) is { } found)
-        {
-            return (found, true);
-        }
+        // Only this action's own search decides: another event clearing the mark confirms nothing here.
+        var found = await wiz.LocateAsync(device, cancellationToken).ConfigureAwait(false);
 
-        // Finding it back at the listed address clears the mark.
-        return (wiz.IsStale(device) ? null : device, true);
+        // Still marked at the listed address means a newer search has seen it leave.
+        var usable = found is not null && (found.IpAddress != device.IpAddress || !wiz.IsStale(device));
+        return (usable ? found : null, true);
     }
 
     /// <summary>The message for a device whose saved IP address can't be used.</summary>

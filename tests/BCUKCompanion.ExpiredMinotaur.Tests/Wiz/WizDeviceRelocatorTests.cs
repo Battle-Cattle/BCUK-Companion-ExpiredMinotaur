@@ -288,6 +288,7 @@ public sealed class WizDeviceRelocatorTests : IDisposable
             Assert.True(newer.IsAlive);
             release.SetResult();
             Assert.True(SpinWait.SpinUntil(() => olderSearch.IsCompleted, TimeSpan.FromSeconds(5)));
+            Assert.True(relocator.IsStale(device));
             return false;
         });
         Assert.True(newer.Join(TimeSpan.FromSeconds(5)));
@@ -311,6 +312,36 @@ public sealed class WizDeviceRelocatorTests : IDisposable
         await new WizTurnOnAction { DeviceId = device.Id }.ExecuteAsync(context, CancellationToken.None);
 
         Assert.Equal(2, discoveries); // The other event's, and one for this action.
+    }
+
+    [Fact]
+    public async Task AnActionWhoseSearchFindsNothing_DoesNotSendBecauseAnotherClearedTheMark()
+    {
+        using var other = new FakeWizDevice((_, _) => null);
+        var device = StaleDevice(other.IpAddress, "127.0.0.2");
+        WizDeviceRelocator? relocator = null;
+        var searches = 0;
+        async IAsyncEnumerable<WizDiscoveredDevice> Missing(TimeSpan window, [EnumeratorCancellation] CancellationToken ct)
+        {
+            var search = ++searches;
+            if (search == 2)
+            {
+                // Another event's search finds the device back at the listed address, then this one misses it.
+                await relocator!.RelocateAsync(device, ct);
+                yield break;
+            }
+
+            yield return new WizDiscoveredDevice(search == 1 ? "127.0.0.2" : other.IpAddress, "ESP25_SHRGB_01", Mac);
+        }
+
+        relocator = new WizDeviceRelocator(Missing, store);
+        await relocator.RelocateAsync(device, CancellationToken.None);
+        store.Save(new ActionsConfig { Devices = [device] });
+        var context = new WizActionContext(other.CreateClient(), store.Load().Devices, relocator);
+
+        Assert.False(await new WizTurnOnAction { DeviceId = device.Id }.ExecuteAsync(context, CancellationToken.None));
+        Assert.False(relocator.IsStale(device));
+        Assert.Empty(other.Requests);
     }
 
     [Fact]

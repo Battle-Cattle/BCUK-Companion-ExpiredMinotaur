@@ -265,6 +265,7 @@ public sealed class WizClientTests
 
         // The listeners record on their own tasks, so they can lag behind the end of the window.
         Assert.True(SpinWait.SpinUntil(() => first.Requests.Count >= 3 && second.Requests.Count >= 3, TimeSpan.FromSeconds(5)));
+        Assert.False(SpinWait.SpinUntil(() => first.Requests.Count > 3 || second.Requests.Count > 3, TimeSpan.FromMilliseconds(200)));
         Assert.Equal(3, first.Requests.Count);
         Assert.Equal(3, second.Requests.Count);
         Assert.Equal(["127.0.0.1", "127.0.0.2"], found.Select(d => d.IpAddress).Order());
@@ -292,6 +293,7 @@ public sealed class WizClientTests
         var found = await Discover(client, TimeSpan.FromSeconds(3));
 
         Assert.True(SpinWait.SpinUntil(() => device.Requests.Count >= 6, TimeSpan.FromSeconds(5)));
+        Assert.False(SpinWait.SpinUntil(() => device.Requests.Count > 6, TimeSpan.FromMilliseconds(200)));
         Assert.Equal(6, device.Requests.Count);
         Assert.Single(found);
     }
