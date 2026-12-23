@@ -48,7 +48,7 @@ public sealed class WizDeviceRelocator
     internal Action? AfterStaleRead { get; set; }
 
     /// <summary>
-    /// Whether the device's address is known to be out of date because its new one couldn't be saved.
+    /// Whether the device has been found somewhere other than this address, which the list may still show.
     /// Another device may hold it by now, so search again before sending there.
     /// </summary>
     /// <param name="device">The device as listed.</param>
@@ -126,8 +126,10 @@ public sealed class WizDeviceRelocator
     /// <returns>False when the move was refused (nothing written); otherwise true, even if the write failed.</returns>
     private bool Save(WizDevice searched, WizDevice moved)
     {
+        // The device has left this address, whether or not the write works. Marked before writing, under a new
+        // number, so a search that started earlier can't clear the mark at any point after this.
+        stale[Binding(searched)] = Interlocked.Increment(ref markings);
         var allowed = true;
-        var failed = false;
         try
         {
             store.Update(config =>
@@ -151,15 +153,7 @@ public sealed class WizDeviceRelocator
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            failed = true;
             Debug.WriteLine($"Couldn't save Wiz device '{moved.Name}' at its new address {moved.IpAddress}: {ex.Message}");
-        }
-
-        // A mark stays after a later save: an event already searching must not take the old address for good.
-        // An existing mark is renumbered even on success, so a search older than this one can't clear it.
-        if (!allowed || failed || stale.ContainsKey(Binding(searched)))
-        {
-            stale[Binding(searched)] = Interlocked.Increment(ref markings);
         }
 
         return allowed;

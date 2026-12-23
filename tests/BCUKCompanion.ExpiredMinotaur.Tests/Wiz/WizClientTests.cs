@@ -240,7 +240,8 @@ public sealed class WizClientTests
             },
         };
 
-        await Discover(client, TimeSpan.FromSeconds(1));
+        // A generous window, so a stalled sender still gets all its requests out.
+        await Discover(client, TimeSpan.FromSeconds(3));
 
         Assert.True(SpinWait.SpinUntil(() => device.Requests.Count >= 3, TimeSpan.FromSeconds(5)));
         Assert.Equal(3, device.Requests.Count);

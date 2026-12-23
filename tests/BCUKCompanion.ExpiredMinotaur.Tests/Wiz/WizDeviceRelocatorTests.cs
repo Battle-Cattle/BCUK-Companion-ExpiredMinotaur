@@ -254,6 +254,48 @@ public sealed class WizDeviceRelocatorTests : IDisposable
     }
 
     [Fact]
+    public void AnOlderSearchFinishingWhileANewerOneSaves_DoesNotClearTheMark()
+    {
+        var device = StaleDevice("192.168.1.20", "192.168.1.45");
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var searches = 0;
+        async IAsyncEnumerable<WizDiscoveredDevice> Gated(TimeSpan window, [EnumeratorCancellation] CancellationToken ct)
+        {
+            var older = ++searches == 2;
+            if (older)
+            {
+                await release.Task.ConfigureAwait(false);
+            }
+
+            yield return new WizDiscoveredDevice(older ? "192.168.1.20" : "192.168.1.45", "ESP25_SHRGB_01", Mac);
+        }
+
+        var relocator = new WizDeviceRelocator(Gated, store);
+        var first = new Thread(() => relocator.RelocateAsync(device, CancellationToken.None).GetAwaiter().GetResult());
+        first.Start();
+        Assert.True(first.Join(TimeSpan.FromSeconds(5)));
+        var olderSearch = relocator.RelocateAsync(device, CancellationToken.None);
+        store.Save(new ActionsConfig { Devices = [device] });
+        var newer = new Thread(() => relocator.RelocateAsync(device, CancellationToken.None).GetAwaiter().GetResult());
+
+        store.Update(_ =>
+        {
+            newer.Start();
+
+            // Holding the store keeps the newer search part-way through its save while the older one finishes.
+            Assert.True(SpinWait.SpinUntil(
+                () => !newer.IsAlive || newer.ThreadState.HasFlag(ThreadState.WaitSleepJoin), TimeSpan.FromSeconds(5)));
+            Assert.True(newer.IsAlive);
+            release.SetResult();
+            Assert.True(SpinWait.SpinUntil(() => olderSearch.IsCompleted, TimeSpan.FromSeconds(5)));
+            return false;
+        });
+        Assert.True(newer.Join(TimeSpan.FromSeconds(5)));
+
+        Assert.True(relocator.IsStale(device));
+    }
+
+    [Fact]
     public async Task AMarkMadeJustAfterTheActionChecked_DoesNotCauseASecondSearch()
     {
         using var silent = new FakeWizDevice((_, _) => null);
@@ -366,8 +408,11 @@ public sealed class WizDeviceRelocatorTests : IDisposable
         Directory.CreateDirectory(store.ConfigFilePath + ".tmp"); // Makes the save fail.
         answering.Add(new WizDiscoveredDevice("192.168.1.45", "ESP25_SHRGB_01", Mac));
 
-        Assert.Equal("192.168.1.45", (await Relocator().RelocateAsync(device, CancellationToken.None))?.IpAddress);
+        var relocator = Relocator();
+
+        Assert.Equal("192.168.1.45", (await relocator.RelocateAsync(device, CancellationToken.None))?.IpAddress);
         Assert.Equal("192.168.1.20", Assert.Single(store.Load().Devices).IpAddress);
+        Assert.True(relocator.IsStale(device));
     }
 
     [Fact]
