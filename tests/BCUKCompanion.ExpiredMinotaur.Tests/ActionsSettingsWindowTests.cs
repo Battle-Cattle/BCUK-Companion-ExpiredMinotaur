@@ -196,6 +196,39 @@ public sealed class ActionsSettingsWindowTests
     }
 
     [SkippableFact]
+    public void ADeviceThatMovesAgainAfterAFailedWrite_IsSavedAtItsLatestAddress()
+    {
+        WindowsOnly.Skip();
+        using var temp = new TempActionsStore();
+        var mac = Desk with { MacAddress = "a8bb50112233" };
+        temp.Store.Save(new ActionsConfig { Devices = [mac] });
+        var treadmill = new FakeTreadmill();
+        var address = "192.168.1.45";
+        var relocator = new WizDeviceRelocator(
+            (_, _) => new[] { new WizDiscoveredDevice(address, "ESP25_SHRGB_01", "a8bb50112233") }.ToAsyncEnumerable(),
+            temp.Store);
+        var blocker = temp.Store.ConfigFilePath + ".tmp";
+        WpfTest.Run(async () =>
+        {
+            var window = new ActionsSettingsWindow(temp.Store, new WizClient(), treadmill.Client, relocator: relocator);
+            Directory.CreateDirectory(blocker); // Makes the save fail.
+            await Task.Run(() => relocator.RelocateAsync(mac, CancellationToken.None));
+            await WpfTest.WaitUntil(() => WpfTest.Texts(window).Any(t => t.Contains("192.168.1.45")));
+
+            Directory.Delete(blocker);
+            address = "192.168.1.46";
+            await Task.Run(() => relocator.RelocateAsync(mac, CancellationToken.None));
+            await WpfTest.WaitUntil(() => WpfTest.Texts(window).Any(t => t.Contains("192.168.1.46")));
+
+            WpfTest.Click(window, "Save");
+            await WpfTest.WaitUntil(() => WpfTest.Texts(window).Any(t => t.StartsWith("Saved to")));
+        });
+
+        Assert.Equal("192.168.1.46", Assert.Single(temp.Store.Load().Devices).IpAddress);
+        treadmill.Client.Dispose();
+    }
+
+    [SkippableFact]
     public void AfterClosing_AMoveNoLongerReachesTheWindow()
     {
         WindowsOnly.Skip();
