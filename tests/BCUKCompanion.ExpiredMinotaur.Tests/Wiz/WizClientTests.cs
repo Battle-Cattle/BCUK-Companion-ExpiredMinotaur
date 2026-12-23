@@ -33,6 +33,23 @@ public sealed class WizClientTests
     }
 
     [Fact]
+    public async Task SendPilotAsync_SendsOneDatagramWithoutWaitingForAReply()
+    {
+        using var device = new FakeWizDevice((_, _) => null);
+
+        Assert.True(await device.CreateClient().SendPilotAsync(device.IpAddress, new { state = true }));
+        await device.DrainAsync();
+
+        Assert.Equal("""{"method":"setPilot","params":{"state":true}}""", Assert.Single(device.Requests));
+    }
+
+    [Fact]
+    public async Task SendPilotAsync_ReportsAnInvalidAddress()
+    {
+        Assert.False(await new WizClient().SendPilotAsync("not an address", new { state = true }));
+    }
+
+    [Fact]
     public async Task SetPilotAsync_SendsSetPilotWithTheParams_AndReportsSuccess()
     {
         using var device = new FakeWizDevice((_, _) => Success);

@@ -106,6 +106,31 @@ public sealed class WizClient
     }
 
     /// <summary>
+    /// Sends one <c>setPilot</c> datagram without waiting for a reply or resending, for effects whose frames
+    /// follow each other faster than a reply is worth waiting for.
+    /// </summary>
+    /// <param name="ipAddress">The device's IP address.</param>
+    /// <param name="paramsPayload">The command's <c>params</c> object.</param>
+    /// <param name="cancellationToken">Cancels the send.</param>
+    /// <returns>Whether the datagram was sent, which says nothing about whether the device got it.</returns>
+    /// <exception cref="OperationCanceledException">The token was cancelled.</exception>
+    public async Task<bool> SendPilotAsync(string ipAddress, object paramsPayload, CancellationToken cancellationToken = default)
+    {
+        using var udp = new UdpClient();
+        var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new WizRequest("setPilot", paramsPayload)));
+        try
+        {
+            await udp.SendAsync(bytes, new IPEndPoint(IPAddress.Parse(ipAddress), port), cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception ex) when (ex is SocketException or FormatException)
+        {
+            Debug.WriteLine($"Wiz command to '{ipAddress}' failed: {ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Whether a <c>setPilot</c> reply means success: no <c>error</c>, and <c>result.success</c> true
     /// (a reply with no <c>success</c> field counts as success). Unparsable replies count as failure.
     /// </summary>
