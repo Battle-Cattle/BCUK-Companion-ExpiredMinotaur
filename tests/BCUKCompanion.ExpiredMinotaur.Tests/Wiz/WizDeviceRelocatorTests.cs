@@ -442,15 +442,17 @@ public sealed class WizDeviceRelocatorTests : IDisposable
     }
 
     [Fact]
-    public async Task AMoveWaitingForAnotherSave_HasAlreadyMarkedTheAddressItLeft()
+    public async Task AnAction_DoesNotSendToAnAddressAQueuedMoveHasLeft()
     {
         const string otherMac = "a8bb50445566";
+        using var left = new FakeWizDevice((_, _) => null);
         var device = SavedDevice("192.168.1.20");
-        var other = device with { Id = Guid.NewGuid(), IpAddress = "192.168.1.60", MacAddress = otherMac };
+        var other = device with { Id = Guid.NewGuid(), IpAddress = left.IpAddress, MacAddress = otherMac };
         store.Save(new ActionsConfig { Devices = [device, other] });
         answering.Add(new WizDiscoveredDevice("192.168.1.45", "ESP25_SHRGB_01", Mac));
         answering.Add(new WizDiscoveredDevice("192.168.1.61", "ESP25_SHRGB_01", otherMac));
         var relocator = Relocator();
+        var context = new WizActionContext(left.CreateClient(), store.Load().Devices, relocator);
         Thread? waiting = null;
         relocator.BeforeWrite = () =>
         {
@@ -459,6 +461,13 @@ public sealed class WizDeviceRelocatorTests : IDisposable
             waiting.Start();
             Assert.True(SpinWait.SpinUntil(() => relocator.IsStale(other), TimeSpan.FromSeconds(5)));
             Assert.True(waiting.IsAlive);
+
+            // The action searches first; its search misses, so nothing goes to the address that was left.
+            answering.Clear();
+            var searches = discoveries;
+            var turnOn = new WizTurnOnAction { DeviceId = other.Id };
+            Assert.False(turnOn.ExecuteAsync(context, CancellationToken.None).GetAwaiter().GetResult());
+            Assert.Equal(searches + 1, discoveries);
         };
 
         await relocator.RelocateAsync(device, CancellationToken.None);
