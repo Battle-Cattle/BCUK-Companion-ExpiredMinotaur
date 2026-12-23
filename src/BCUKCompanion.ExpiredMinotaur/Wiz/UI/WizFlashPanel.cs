@@ -51,6 +51,9 @@ internal sealed class WizFlashPanel
     private readonly TextBox durationBox = new() { Text = "5", Margin = new Thickness(0, 0, 0, 8) };
     private readonly TextBlock errorText = new() { Foreground = Brushes.Red, TextWrapping = TextWrapping.Wrap };
 
+    /// <summary>Whether the selected device is a plug, which ignores any colour or temperature.</summary>
+    private bool colourIgnored;
+
     /// <summary>Creates the fields with a new flash's defaults.</summary>
     public WizFlashPanel()
     {
@@ -92,6 +95,7 @@ internal sealed class WizFlashPanel
     /// <param name="device">The selected device, or null when none is selected.</param>
     public void SetDevice(WizDevice? device)
     {
+        colourIgnored = device is { DeviceType: WizDeviceType.Plug };
         var choices = new List<Choice<WizFlashLight>> { CurrentChoice };
         if (device is { DeviceType: WizDeviceType.Light } light)
         {
@@ -111,7 +115,10 @@ internal sealed class WizFlashPanel
         lightCombo.SelectedItem = previous is not null && choices.Contains(previous) ? previous : CurrentChoice;
     }
 
-    /// <summary>Shows an existing action's light choice, rate, duration and end.</summary>
+    /// <summary>
+    /// Shows an existing action's light choice, rate, duration and end. A choice the light or the action can't
+    /// keep is left blank, so saving doesn't change it unasked.
+    /// </summary>
     /// <param name="action">The action being edited.</param>
     public void Load(WizFlashAction action)
     {
@@ -121,7 +128,8 @@ internal sealed class WizFlashPanel
             (_, { }) => WizFlashLight.White,
             _ => WizFlashLight.Current,
         };
-        lightCombo.SelectedItem = lightCombo.Items.OfType<Choice<WizFlashLight>>().FirstOrDefault(c => c.Value == light) ?? CurrentChoice;
+        var offered = lightCombo.Items.OfType<Choice<WizFlashLight>>().FirstOrDefault(c => c.Value == light);
+        lightCombo.SelectedItem = offered ?? (colourIgnored ? CurrentChoice : null);
         rateBox.Text = action.Rate.ToString(CultureInfo.InvariantCulture);
         durationBox.Text = action.DurationSeconds.ToString(CultureInfo.InvariantCulture);
         endCombo.SelectedItem = Ends.FirstOrDefault(c => c.Value == action.End);
@@ -132,12 +140,24 @@ internal sealed class WizFlashPanel
     /// <param name="color">The colour sliders' value, used when <see cref="Light"/> is colour.</param>
     /// <param name="kelvin">The temperature slider's value, used when <see cref="Light"/> is white.</param>
     /// <param name="error">Why no action could be built, when null is returned.</param>
-    /// <returns>The new action, or null when the rate or duration isn't a number.</returns>
+    /// <returns>The new action, or null when a picker is blank or the rate or duration isn't a number.</returns>
     public WizFlashAction? TryBuild(Guid deviceId, WizRgb color, int kelvin, out string? error)
     {
         if (!TryParse(rateBox.Text, out var rate) || !TryParse(durationBox.Text, out var seconds))
         {
             error = "Enter the flash rate and duration as numbers.";
+            return null;
+        }
+
+        if (lightCombo.SelectedItem is null)
+        {
+            error = "Choose what to flash with.";
+            return null;
+        }
+
+        if (endCombo.SelectedItem is not Choice<WizFlashEnd> end)
+        {
+            error = "Choose what the flash leaves the device showing.";
             return null;
         }
 
@@ -149,7 +169,7 @@ internal sealed class WizFlashPanel
             Temperature = Light == WizFlashLight.White ? kelvin : null,
             Rate = rate,
             DurationSeconds = seconds,
-            End = (endCombo.SelectedItem as Choice<WizFlashEnd>)?.Value ?? WizFlashEnd.Off,
+            End = end.Value,
         };
     }
 

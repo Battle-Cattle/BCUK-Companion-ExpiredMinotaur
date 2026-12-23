@@ -181,6 +181,51 @@ public sealed class WizActionEditorTests
     }
 
     [SkippableFact]
+    public void Flash_WithAColorItsLightCannotShow_AsksBeforeChangingIt()
+    {
+        WindowsOnly.Skip();
+        WpfTest.Run(() =>
+        {
+            var dimmer = new WizDevice(Guid.NewGuid(), "Hall", "192.168.1.23", WizDeviceType.Light, false, false, true);
+            var editor = new WizActionEditor([dimmer]);
+            editor.Load(new WizFlashAction { DeviceId = dimmer.Id, Color = new WizRgb(1, 2, 3) });
+
+            Assert.Null(editor.TryBuild(out var error));
+            Assert.Equal("Choose what to flash with.", error);
+
+            WpfTest.All<ComboBox>(editor.View).ElementAt(2).SelectedIndex = 0;
+            Assert.Null(Assert.IsType<WizFlashAction>(editor.TryBuild(out _)).Color);
+        });
+    }
+
+    [SkippableFact]
+    public void Flash_OnAPlugWithAStoredColor_IsBuiltWithoutIt()
+    {
+        WindowsOnly.Skip();
+        WpfTest.Run(() =>
+        {
+            var editor = new WizActionEditor([Plug]);
+            editor.Load(new WizFlashAction { DeviceId = Plug.Id, Color = new WizRgb(1, 2, 3) });
+
+            Assert.Null(Assert.IsType<WizFlashAction>(editor.TryBuild(out _)).Color);
+        });
+    }
+
+    [SkippableFact]
+    public void Flash_WithAnUnknownEnd_AsksForOne()
+    {
+        WindowsOnly.Skip();
+        WpfTest.Run(() =>
+        {
+            var editor = new WizActionEditor([ColorLight]);
+            editor.Load(new WizFlashAction { DeviceId = ColorLight.Id, End = (WizFlashEnd)7 });
+
+            Assert.Null(editor.TryBuild(out var error));
+            Assert.Equal("Choose what the flash leaves the device showing.", error);
+        });
+    }
+
+    [SkippableFact]
     public void Flash_WithTextForANumber_IsNotBuilt()
     {
         WindowsOnly.Skip();
