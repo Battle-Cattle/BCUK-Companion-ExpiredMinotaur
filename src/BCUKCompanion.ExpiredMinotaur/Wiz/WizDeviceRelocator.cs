@@ -7,8 +7,11 @@ namespace BCUKCompanion.ExpiredMinotaur.Wiz;
 /// <summary>A WiZ device found again at a new IP address.</summary>
 /// <param name="DeviceId">The saved device's <see cref="WizDevice.Id"/>.</param>
 /// <param name="OldIpAddress">The address it no longer answered at.</param>
-/// <param name="NewIpAddress">The address it answered from, now saved.</param>
-public sealed record WizDeviceRelocated(Guid DeviceId, string OldIpAddress, string NewIpAddress);
+/// <param name="NewIpAddress">The address it answered from.</param>
+/// <param name="UnwrittenIpAddress">
+/// An address reported earlier that couldn't be written to the file, which a listener may still hold; null when there is none.
+/// </param>
+public sealed record WizDeviceRelocated(Guid DeviceId, string OldIpAddress, string NewIpAddress, string? UnwrittenIpAddress = null);
 
 /// <summary>
 /// Finds a WiZ device again after its IP address changed (a new DHCP lease, a router reboot):
@@ -24,8 +27,9 @@ public sealed class WizDeviceRelocator
     private readonly ActionsConfigStore store;
 
     /// <summary>
-    /// Raised after a device is found at a new address and saved, on whichever thread ran the
-    /// action, so an open Actions window can show (and keep) the new address.
+    /// Raised after a device is found at a new address that wasn't refused (see <see cref="RelocateAsync"/>), or
+    /// back at its saved one after a move that couldn't be written, on whichever thread ran the action, so an
+    /// open Actions window can show (and keep) the address.
     /// </summary>
     public event EventHandler<WizDeviceRelocated>? Relocated;
 
@@ -39,8 +43,11 @@ public sealed class WizDeviceRelocator
         this.store = store;
     }
 
-    // Addresses a device was found to have left but that are still in the config, for the life of the app.
-    // Each value numbers the marking, so a search only clears the mark that was there when it started.
+    // The last address reported for a device whose write failed, by device id.
+    private readonly ConcurrentDictionary<Guid, string> unwritten = new();
+
+    // Addresses a device was found to have left, for the life of the app.
+    // Each value numbers the marking, so a search only clears a mark made before it started.
     private readonly ConcurrentDictionary<(Guid Id, string Ip, string? Mac), long> stale = new();
     private long markings;
 
@@ -83,32 +90,76 @@ public sealed class WizDeviceRelocator
     /// <returns>A task whose result is the device where this search found it, or null when it has no MAC address or wasn't found.</returns>
     internal async Task<WizDevice?> LocateAsync(WizDevice device, CancellationToken cancellationToken)
     {
-        var wasMarked = stale.TryGetValue(Binding(device), out var marking);
+        var started = Interlocked.Read(ref markings);
         if (device.MacAddress is not { } mac
             || await FindAsync(mac, cancellationToken).ConfigureAwait(false) is not { } address)
         {
             return null;
         }
 
+        var found = address == device.IpAddress ? device : device with { IpAddress = address };
+        ClearMark(found, started);
         if (address == device.IpAddress)
         {
-            // Another search may have marked it again since this one started; that newer mark stays.
-            if (wasMarked)
-            {
-                stale.TryRemove(KeyValuePair.Create(Binding(device), marking));
-            }
-
-            return device;
+            ReportBack(device);
         }
-
-        var moved = device with { IpAddress = address };
-        if (Save(device, moved))
+        else
         {
-            // Not raised when the move was refused: an open window must not adopt (and save) this move.
-            Relocated?.Invoke(this, new WizDeviceRelocated(device.Id, device.IpAddress, address));
+            SaveAndReport(device, found);
         }
 
-        return moved;
+        return found;
+    }
+
+    /// <summary>
+    /// Drops the mark on an address the device has just answered from. A mark made since the search
+    /// started is newer news than the answer, and stays.
+    /// </summary>
+    /// <param name="found">The device where the search found it.</param>
+    /// <param name="started">How many markings had been made when the search started.</param>
+    private void ClearMark(WizDevice found, long started)
+    {
+        if (stale.TryGetValue(Binding(found), out var marking) && marking <= started)
+        {
+            stale.TryRemove(KeyValuePair.Create(Binding(found), marking));
+        }
+    }
+
+    /// <summary>Saves a move and reports it, unless it was refused.</summary>
+    /// <param name="searched">The device as it was when the search started.</param>
+    /// <param name="moved">The device at its new address.</param>
+    private void SaveAndReport(WizDevice searched, WizDevice moved)
+    {
+        var result = Save(searched, moved);
+
+        // Not reported when the move was refused: an open window must not adopt (and save) this move.
+        if (result == SaveResult.Refused)
+        {
+            return;
+        }
+
+        unwritten.TryRemove(moved.Id, out var earlier);
+        if (result == SaveResult.Failed)
+        {
+            unwritten[moved.Id] = moved.IpAddress;
+        }
+
+        Relocated?.Invoke(this, new WizDeviceRelocated(moved.Id, searched.IpAddress, moved.IpAddress, earlier));
+    }
+
+    /// <summary>
+    /// Reports a device found at its saved address while a listener may hold one that couldn't be written.
+    /// </summary>
+    /// <param name="device">The device at its saved address.</param>
+    private void ReportBack(WizDevice device)
+    {
+        if (!stale.ContainsKey(Binding(device))
+            && unwritten.TryGetValue(device.Id, out var earlier)
+            && earlier != device.IpAddress
+            && unwritten.TryRemove(KeyValuePair.Create(device.Id, earlier)))
+        {
+            Relocated?.Invoke(this, new WizDeviceRelocated(device.Id, device.IpAddress, device.IpAddress, earlier));
+        }
     }
 
     /// <summary>Runs discovery until a device with <paramref name="mac"/> answers.</summary>
@@ -135,12 +186,12 @@ public sealed class WizDeviceRelocator
     /// </summary>
     /// <param name="searched">The device as it was when the search started.</param>
     /// <param name="moved">The device at its new address.</param>
-    /// <returns>False when the move was refused (nothing written); otherwise true, even if the write failed.</returns>
-    private bool Save(WizDevice searched, WizDevice moved)
+    /// <returns>Whether the move was written, refused or couldn't be written.</returns>
+    private SaveResult Save(WizDevice searched, WizDevice moved)
     {
-        // The device has left this address, whether or not the write works. Marked before writing, under a new
-        // number, so a search that started earlier can't clear the mark at any point after this.
-        stale[Binding(searched)] = Interlocked.Increment(ref markings);
+        // The device has left this address, whether or not the write works. No search can clear the mark
+        // while the write is pending, nor, once it's numbered, one that started before the write finished.
+        stale[Binding(searched)] = long.MaxValue;
         var allowed = true;
         try
         {
@@ -166,9 +217,27 @@ public sealed class WizDeviceRelocator
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Debug.WriteLine($"Couldn't save Wiz device '{moved.Name}' at its new address {moved.IpAddress}: {ex.Message}");
+            return allowed ? SaveResult.Failed : SaveResult.Refused;
+        }
+        finally
+        {
+            stale[Binding(searched)] = Interlocked.Increment(ref markings);
         }
 
-        return allowed;
+        return allowed ? SaveResult.Written : SaveResult.Refused;
+    }
+
+    /// <summary>What became of a move <see cref="Save"/> tried to write.</summary>
+    private enum SaveResult
+    {
+        /// <summary>The new address is in the file.</summary>
+        Written,
+
+        /// <summary>The record had changed or gone, or another has the address, so nothing was written.</summary>
+        Refused,
+
+        /// <summary>The file couldn't be written.</summary>
+        Failed,
     }
 
     /// <summary>The parts of a record that say where to reach its device.</summary>
