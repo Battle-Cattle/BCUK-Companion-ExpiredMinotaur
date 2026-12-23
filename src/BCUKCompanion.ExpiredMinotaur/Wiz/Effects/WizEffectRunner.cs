@@ -20,7 +20,8 @@ public enum WizEffectOutcome
 /// there, and waits for its final state to be sent before sending anything.
 /// </summary>
 /// <remarks>
-/// UDP doesn't keep order, so a frame delayed on the network could still arrive after the confirmed final state.
+/// UDP doesn't keep order, so a frame or a resent final state delayed on the network could still arrive after a
+/// later confirmed final state, or among the next effect's frames.
 /// </remarks>
 public sealed class WizEffectRunner
 {
@@ -75,8 +76,8 @@ public sealed class WizEffectRunner
 
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var run = new Run(stop);
-        var key = Key(ipAddress);
-        var previous = Replace(key, run);
+        var address = Normalize(ipAddress);
+        var previous = Replace(address, run);
         try
         {
             if (previous is not null)
@@ -86,30 +87,40 @@ public sealed class WizEffectRunner
 
             return stop.IsCancellationRequested
                 ? WizEffectOutcome.Cancelled
-                : await PlayAsync(ipAddress, effect, stop.Token).ConfigureAwait(false);
+                : await PlayAsync(address, effect, stop.Token).ConfigureAwait(false);
         }
         finally
         {
-            await FinishAsync(key, run).ConfigureAwait(false);
+            await FinishAsync(address, run).ConfigureAwait(false);
         }
     }
 
-    /// <summary>One name for an address however it's written, so both spellings share a device's turn.</summary>
+    /// <summary>
+    /// One form for an address however it's written, IPv4 written as IPv6 included, so every spelling shares a
+    /// device's turn and is sent to the same place.
+    /// </summary>
     /// <param name="ipAddress">The device's IP address, as text.</param>
     /// <returns>The address in its usual form, or the text itself if it isn't an address.</returns>
-    private static string Key(string ipAddress) =>
-        IPAddress.TryParse(ipAddress, out var address) ? address.ToString() : ipAddress;
+    private static string Normalize(string ipAddress)
+    {
+        if (!IPAddress.TryParse(ipAddress, out var address))
+        {
+            return ipAddress;
+        }
+
+        return (address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address).ToString();
+    }
 
     /// <summary>Makes a run the newest for an address and cancels the one it replaces.</summary>
-    /// <param name="key">The device's address from <see cref="Key"/>.</param>
+    /// <param name="address">The device's address from <see cref="Normalize"/>.</param>
     /// <param name="run">The new run.</param>
     /// <returns>The run it replaces, or null if the address was idle.</returns>
-    private Run? Replace(string key, Run run)
+    private Run? Replace(string address, Run run)
     {
         lock (gate)
         {
-            latest.TryGetValue(key, out var previous);
-            latest[key] = run;
+            latest.TryGetValue(address, out var previous);
+            latest[address] = run;
             if (previous is not null)
             {
                 // Its callbacks run elsewhere, not under this lock.
@@ -121,16 +132,16 @@ public sealed class WizEffectRunner
     }
 
     /// <summary>Forgets a run and lets the one that replaced it start.</summary>
-    /// <param name="key">The device's address from <see cref="Key"/>.</param>
+    /// <param name="address">The device's address from <see cref="Normalize"/>.</param>
     /// <param name="run">The run that's over.</param>
     /// <returns>A task completing once any cancellation of the run is done with its token source.</returns>
-    private async Task FinishAsync(string key, Run run)
+    private async Task FinishAsync(string address, Run run)
     {
         lock (gate)
         {
-            if (latest.GetValueOrDefault(key) == run)
+            if (latest.GetValueOrDefault(address) == run)
             {
-                latest.Remove(key);
+                latest.Remove(address);
             }
         }
 

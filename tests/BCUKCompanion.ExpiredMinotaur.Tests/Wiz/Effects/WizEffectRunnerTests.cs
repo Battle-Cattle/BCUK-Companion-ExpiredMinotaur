@@ -140,7 +140,7 @@ public sealed class WizEffectRunnerTests
             if (request == Final)
             {
                 finalArrived.TrySetResult();
-                release.Wait(TimeSpan.FromSeconds(1));
+                release.Wait();
             }
 
             return Success;
@@ -148,11 +148,18 @@ public sealed class WizEffectRunnerTests
         var runner = Runner(device);
         using var cancel = new CancellationTokenSource();
 
-        var first = runner.RunAsync(device.IpAddress, Blink(1));
-        await finalArrived.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        var second = runner.RunAsync(device.IpAddress, Blink(2), cancel.Token);
-        cancel.Cancel();
-        release.Set();
+        Task<WizEffectOutcome> first, second;
+        try
+        {
+            first = runner.RunAsync(device.IpAddress, Blink(1));
+            await finalArrived.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            second = runner.RunAsync(device.IpAddress, Blink(2), cancel.Token);
+            cancel.Cancel();
+        }
+        finally
+        {
+            release.Set();
+        }
 
         Assert.Equal(WizEffectOutcome.Cancelled, await second);
         await first;
@@ -161,8 +168,10 @@ public sealed class WizEffectRunnerTests
         Assert.DoesNotContain(Off, device.Requests);
     }
 
-    [Fact]
-    public async Task RunAsync_TreatsTwoSpellingsOfAnAddressAsOneDevice()
+    [Theory]
+    [InlineData("127.1")]
+    [InlineData("::ffff:127.0.0.1")]
+    public async Task RunAsync_TreatsTwoSpellingsOfAnAddressAsOneDevice(string otherSpelling)
     {
         using var device = new FakeWizDevice((_, _) => Success);
         var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -180,9 +189,10 @@ public sealed class WizEffectRunnerTests
 
         var first = runner.RunAsync("127.0.0.1", Blink());
         await waiting.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        await runner.RunAsync("127.1", Blink(2)).WaitAsync(TimeSpan.FromSeconds(5));
+        var second = await runner.RunAsync(otherSpelling, Blink(2)).WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.Equal(WizEffectOutcome.Cancelled, await first.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(WizEffectOutcome.Completed, second);
     }
 
     [Fact]
