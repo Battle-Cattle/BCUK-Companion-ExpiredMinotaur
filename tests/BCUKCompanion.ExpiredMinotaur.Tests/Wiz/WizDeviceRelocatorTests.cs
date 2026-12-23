@@ -407,6 +407,30 @@ public sealed class WizDeviceRelocatorTests : IDisposable
     }
 
     [Fact]
+    public async Task AReturnWhoseSavedRecordCantBeRead_IsReportedByALaterSearch()
+    {
+        var device = SavedDevice("192.168.1.20");
+        answering.Add(new WizDiscoveredDevice("192.168.1.45", "ESP25_SHRGB_01", Mac));
+        var relocator = Relocator();
+        var raised = new List<WizDeviceRelocated>();
+        relocator.Relocated += (_, e) => raised.Add(e);
+        Directory.CreateDirectory(store.ConfigFilePath + ".tmp"); // Leaves the move unwritten.
+        await relocator.RelocateAsync(device, CancellationToken.None);
+        answering[0] = new WizDiscoveredDevice("192.168.1.20", "ESP25_SHRGB_01", Mac);
+
+        using (new FileStream(store.ConfigFilePath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            await relocator.RelocateAsync(device, CancellationToken.None);
+        }
+
+        Assert.Single(raised);
+        await relocator.RelocateAsync(device, CancellationToken.None);
+
+        Assert.Equal("192.168.1.45", raised[^1].UnwrittenIpAddress);
+        Assert.Equal("192.168.1.20", raised[^1].NewIpAddress);
+    }
+
+    [Fact]
     public async Task ASearch_CannotClearAMarkWhileItIsBeingRead()
     {
         discoverSynchronously = true;

@@ -244,9 +244,20 @@ public sealed class WizDeviceRelocator
 
     /// <summary>Whether the file has the device at this address and MAC.</summary>
     /// <param name="device">The device to look for.</param>
-    /// <returns>True when a saved record matches its id, address and MAC.</returns>
-    private bool IsSaved(WizDevice device) =>
-        store.Load().Devices.Any(saved => saved.Id == device.Id && StillBoundTo(saved, device));
+    /// <returns>True when a saved record matches its id, address and MAC; false too when the file can't be read.</returns>
+    private bool IsSaved(WizDevice device)
+    {
+        try
+        {
+            return store.Load().Devices.Any(saved => saved.Id == device.Id && StillBoundTo(saved, device));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The report can wait for a later search; the action waiting on this one mustn't fail for it.
+            Debug.WriteLine($"Couldn't check Wiz device '{device.Name}' is saved at {device.IpAddress}: {ex.Message}");
+            return false;
+        }
+    }
 
     /// <summary>Runs discovery until a device with <paramref name="mac"/> answers.</summary>
     /// <param name="mac">The MAC address to look for.</param>
