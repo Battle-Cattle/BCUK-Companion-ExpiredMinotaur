@@ -320,11 +320,9 @@ public sealed class FtmsDeviceTests
         ControlPoint.OnWrite = data =>
         {
             // Another opcode's response first, then this one's.
-            Task.Run(() =>
-            {
-                ControlPoint.Raise(FtmsConstants.ResponseCode, FtmsConstants.Opcode.RequestControl, FtmsConstants.ResultSuccess);
-                ControlPoint.Raise(FtmsConstants.ResponseCode, data[0], FtmsConstants.ResultInvalidParameter);
-            });
+            // Raised during the write, after the waiter is registered, so no other thread has to be free in time.
+            ControlPoint.Raise(FtmsConstants.ResponseCode, FtmsConstants.Opcode.RequestControl, FtmsConstants.ResultSuccess);
+            ControlPoint.Raise(FtmsConstants.ResponseCode, data[0], FtmsConstants.ResultInvalidParameter);
             return true;
         };
 
