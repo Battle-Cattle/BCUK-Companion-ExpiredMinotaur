@@ -38,7 +38,8 @@ internal sealed class FakeWizDevice : IDisposable
 
     public string IpAddress => (socket.Client.LocalEndPoint as IPEndPoint ?? throw new InvalidOperationException("The socket isn't bound.")).Address.ToString();
 
-    public WizClient CreateClient() => new(Port, IPAddress.Loopback);
+    public WizClient CreateClient(TimeProvider? effectClock = null) =>
+        new(Port, IPAddress.Loopback) { EffectClock = effectClock ?? TimeProvider.System };
 
     public void Send(string text, IPEndPoint to) => socket.Send(Encoding.UTF8.GetBytes(text), to);
 

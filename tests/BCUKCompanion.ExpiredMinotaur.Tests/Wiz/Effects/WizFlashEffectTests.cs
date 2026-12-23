@@ -38,11 +38,11 @@ public sealed class WizFlashEffectTests
         Assert.Empty(WizFlashEffect.Create(rate, TimeSpan.FromSeconds(seconds), Lit, Dark).Validate());
 
     [Fact]
-    public void Create_AtTheFastestRate_GivesEachHalfTheMinimumFrameTime()
+    public void Create_AtTheFastestRate_GivesEachHalfAtLeastTheMinimumFrameTime()
     {
-        var effect = WizFlashEffect.Create(WizFlashEffect.MaxRate, TimeSpan.FromSeconds(0.6), Lit, Dark);
+        var effect = WizFlashEffect.Create(WizFlashEffect.MaxRate, TimeSpan.FromSeconds(30), Lit, Dark);
 
-        Assert.Equal([0, 150, 300, 450], Times(effect));
+        Assert.All(Times(effect).Zip(Times(effect).Skip(1)), pair => Assert.True(pair.Second - pair.First >= 150));
         Assert.Empty(effect.Validate());
     }
 }

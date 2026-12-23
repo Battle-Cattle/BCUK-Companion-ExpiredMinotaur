@@ -6,8 +6,11 @@ internal static class WizFlashEffect
     /// <summary>The slowest rate, in flashes per second.</summary>
     public const double MinRate = 0.1;
 
-    /// <summary>The fastest rate, in flashes per second: each half must last <see cref="WizEffect.MinFrameTime"/>.</summary>
-    public static readonly double MaxRate = TimeSpan.TicksPerSecond / (2.0 * WizEffect.MinFrameTime.Ticks);
+    /// <summary>
+    /// The fastest rate, in flashes per second. Each half must last <see cref="WizEffect.MinFrameTime"/>, which
+    /// allows a third of a flash per second more; this is the round figure shown to the user.
+    /// </summary>
+    public const double MaxRate = 3.3;
 
     /// <summary>
     /// Builds the effect. It starts on, and a half that would be shorter than <see cref="WizEffect.MinFrameTime"/>

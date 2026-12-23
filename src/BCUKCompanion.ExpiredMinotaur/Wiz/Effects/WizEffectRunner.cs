@@ -31,7 +31,10 @@ public sealed class WizEffectRunner
     /// <summary>Times the frames.</summary>
     private readonly TimeProvider timeProvider;
 
-    /// <summary>Guards <see cref="latest"/> and each run's <see cref="Run.Stopping"/>.</summary>
+    /// <summary>Set by <see cref="StopAllAsync"/>: the app is exiting, so nothing new may start.</summary>
+    private bool stopped;
+
+    /// <summary>Guards <see cref="latest"/>, <see cref="stopped"/> and each run's <see cref="Run.Stopping"/>.</summary>
     private readonly Lock gate = new();
 
     /// <summary>The newest run for each address that hasn't finished.</summary>
@@ -88,9 +91,7 @@ public sealed class WizEffectRunner
                 await previous.Finished.Task.ConfigureAwait(false);
             }
 
-            return stop.IsCancellationRequested
-                ? WizEffectOutcome.Cancelled
-                : await PlayAsync(address, effect, stop.Token).ConfigureAwait(false);
+            return await PlayInTurnAsync(address, effect, run).ConfigureAwait(false);
         }
         finally
         {
@@ -98,12 +99,16 @@ public sealed class WizEffectRunner
         }
     }
 
-    /// <summary>Cancels every effect, e.g. as the app exits, so each device still gets its final state.</summary>
-    /// <returns>A task completing once they've all finished.</returns>
+    /// <summary>
+    /// Cancels every effect, as the app exits, so each device still gets its final state. Effects asked for
+    /// afterwards don't start.
+    /// </summary>
+    /// <returns>A task completing once the running ones have all finished.</returns>
     public Task StopAllAsync()
     {
         lock (gate)
         {
+            stopped = true;
             var finished = latest.Values.Select(run => run.Finished.Task).ToArray();
             foreach (var run in latest.Values)
             {
@@ -145,6 +150,11 @@ public sealed class WizEffectRunner
                 Cancel(previous);
             }
 
+            if (stopped)
+            {
+                Cancel(run);
+            }
+
             return previous;
         }
     }
@@ -155,6 +165,27 @@ public sealed class WizEffectRunner
     {
         // Its callbacks run elsewhere, not under the lock.
         run.Stopping = run.Stop.CancelAsync();
+    }
+
+    /// <summary>Plays a run whose turn has come, unless it was cancelled while waiting for it.</summary>
+    /// <param name="address">The device's address from <see cref="Normalize"/>.</param>
+    /// <param name="effect">What to play.</param>
+    /// <param name="run">The run.</param>
+    /// <returns>A task completing with how the effect ended.</returns>
+    private async Task<WizEffectOutcome> PlayInTurnAsync(string address, WizEffect effect, Run run)
+    {
+        if (run.Stop.IsCancellationRequested)
+        {
+            return WizEffectOutcome.Cancelled;
+        }
+
+        var outcome = await PlayAsync(address, effect, run.Stop.Token).ConfigureAwait(false);
+        lock (gate)
+        {
+            // A newer effect has the device now, so this one's unconfirmed final state no longer matters.
+            var replaced = latest.GetValueOrDefault(address) != run;
+            return replaced && outcome == WizEffectOutcome.FinalStateNotConfirmed ? WizEffectOutcome.Cancelled : outcome;
+        }
     }
 
     /// <summary>Forgets a run and lets the one that replaced it start.</summary>

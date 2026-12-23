@@ -182,6 +182,46 @@ public sealed class WizEffectRunnerTests
         Assert.Equal(WizEffectOutcome.FinalStateNotConfirmed, outcome);
     }
 
+    [Fact]
+    public async Task RunAsync_ReplacedWithoutAConfirmedFinalState_CountsAsCancelled()
+    {
+        var finalArrived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lit = 0;
+        using var device = new FakeWizDevice((request, _) =>
+        {
+            lit += request == On ? 1 : 0;
+            if (request == Final)
+            {
+                finalArrived.TrySetResult();
+            }
+
+            // Nothing from the first effect is answered; the second is.
+            return lit > 1 ? Success : null;
+        });
+        var runner = new WizEffectRunner(device.CreateClient(), clock) { FinalStateTimeout = TimeSpan.FromSeconds(1) };
+
+        var first = runner.RunAsync(device.IpAddress, Blink(1));
+        await finalArrived.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var second = runner.RunAsync(device.IpAddress, Blink(1));
+
+        Assert.Equal(WizEffectOutcome.Cancelled, await first.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal(WizEffectOutcome.Completed, await second.WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
+    [Fact]
+    public async Task RunAsync_AfterStopAll_SendsNothing()
+    {
+        using var device = new FakeWizDevice((_, _) => Success);
+        var runner = Runner(device);
+        await runner.StopAllAsync();
+
+        var outcome = await runner.RunAsync(device.IpAddress, Blink(1)).WaitAsync(TimeSpan.FromSeconds(5));
+
+        await device.DrainAsync();
+        Assert.Equal(WizEffectOutcome.Cancelled, outcome);
+        Assert.Empty(device.Requests);
+    }
+
     [Theory]
     [InlineData("127.1")]
     [InlineData("::ffff:127.0.0.1")]

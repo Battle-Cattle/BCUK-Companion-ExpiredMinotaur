@@ -1,4 +1,5 @@
 using BCUKCompanion.ExpiredMinotaur.Wiz;
+using BCUKCompanion.ExpiredMinotaur.Tests.Wiz.Effects;
 using BCUKCompanion.ExpiredMinotaur.Wiz.Actions;
 using Xunit;
 
@@ -27,7 +28,9 @@ public sealed class WizFlashActionTests
         var device = Light(fake.IpAddress) with { DeviceType = type };
         action.DeviceId = device.Id;
 
-        var ok = await action.ExecuteAsync(new WizActionContext(fake.CreateClient(), [device]), CancellationToken.None);
+        // A clock that only moves when waited on, so no frame is ever overdue and dropped.
+        var client = fake.CreateClient(new SteppingTimeProvider());
+        var ok = await action.ExecuteAsync(new WizActionContext(client, [device]), CancellationToken.None);
 
         await fake.DrainAsync();
         return (ok, [.. fake.Requests]);
