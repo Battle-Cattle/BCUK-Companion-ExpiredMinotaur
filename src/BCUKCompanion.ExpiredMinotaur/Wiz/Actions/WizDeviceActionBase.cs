@@ -94,6 +94,7 @@ public abstract class WizDeviceActionBase : IEventAction
 
         // No answer: its DHCP lease may have moved it. Look it up by MAC address and try once more there.
         return await wiz.RelocateAsync(target, cancellationToken).ConfigureAwait(false) is { } moved
+            && !wiz.IsStale(moved)
             && await SendAsync(wiz.Client, moved, cancellationToken).ConfigureAwait(false);
     }
 

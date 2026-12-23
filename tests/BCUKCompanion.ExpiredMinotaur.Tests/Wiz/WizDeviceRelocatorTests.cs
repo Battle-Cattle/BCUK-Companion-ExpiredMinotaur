@@ -357,7 +357,7 @@ public sealed class WizDeviceRelocatorTests : IDisposable
             mover.Start();
 
             // Holding the store keeps that search part-way through its save.
-            Assert.True(SpinWait.SpinUntil(() => mover.ThreadState.HasFlag(ThreadState.WaitSleepJoin), TimeSpan.FromSeconds(5)));
+            Assert.True(SpinWait.SpinUntil(() => relocator.IsStale(device), TimeSpan.FromSeconds(5)));
             Assert.True(mover.IsAlive);
             answering[0] = new WizDiscoveredDevice("192.168.1.20", "ESP25_SHRGB_01", Mac);
             var later = relocator.RelocateAsync(device, CancellationToken.None);
@@ -444,6 +444,53 @@ public sealed class WizDeviceRelocatorTests : IDisposable
         await relocator.RelocateAsync(device, CancellationToken.None);
 
         Assert.Equal(then, window[0].IpAddress);
+    }
+
+    [Fact]
+    public async Task ARetry_DoesNotSendToAnAddressAnotherEventSawTheDeviceLeave()
+    {
+        using var saved = new FakeWizDevice((_, _) => null);
+        using var left = new FakeWizDevice((_, _) => null, IPAddress.Parse("127.0.0.2"), saved.Port);
+        var device = SavedDevice(saved.IpAddress);
+        var atFound = device with { IpAddress = left.IpAddress };
+        WizDeviceRelocator? relocator = null;
+        var searches = 0;
+        async IAsyncEnumerable<WizDiscoveredDevice> Moving(TimeSpan window, [EnumeratorCancellation] CancellationToken ct)
+        {
+            var retry = ++searches == 1;
+            if (retry)
+            {
+                await relocator!.RelocateAsync(atFound, ct);
+            }
+
+            yield return new WizDiscoveredDevice(retry ? left.IpAddress : "192.168.1.31", "ESP25_SHRGB_01", Mac);
+        }
+
+        relocator = new WizDeviceRelocator(Moving, store);
+        var context = new WizActionContext(saved.CreateClient(), store.Load().Devices, relocator);
+
+        Assert.False(await new WizTurnOnAction { DeviceId = device.Id }.ExecuteAsync(context, CancellationToken.None));
+        Assert.Equal(2, searches);
+        Assert.Empty(left.Requests);
+    }
+
+    [Fact]
+    public async Task ASearchFromARefusedAddress_IsNotReportedAsAReturn()
+    {
+        var device = SavedDevice("192.168.1.20");
+        var relocator = Relocator();
+        var reported = new List<WizDeviceRelocated>();
+        relocator.Relocated += (_, e) => reported.Add(e);
+        var blocker = store.ConfigFilePath + ".tmp";
+        Directory.CreateDirectory(blocker); // Makes the save fail.
+        answering.Add(new WizDiscoveredDevice("192.168.1.45", "ESP25_SHRGB_01", Mac));
+        await relocator.RelocateAsync(device, CancellationToken.None);
+        Directory.Delete(blocker);
+
+        answering[0] = new WizDiscoveredDevice("192.168.1.46", "ESP25_SHRGB_01", Mac);
+        await relocator.RelocateAsync(device with { IpAddress = "192.168.1.46" }, CancellationToken.None);
+
+        Assert.Single(reported);
     }
 
     [Fact]

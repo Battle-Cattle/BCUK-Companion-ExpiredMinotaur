@@ -150,12 +150,14 @@ public sealed class WizDeviceRelocator
     /// <summary>
     /// Reports a device found at its saved address while a listener may hold one that couldn't be written.
     /// </summary>
-    /// <param name="device">The device at its saved address.</param>
+    /// <param name="device">The device at the address that was searched from.</param>
     private void ReportBack(WizDevice device)
     {
         if (!stale.ContainsKey(Binding(device))
             && unwritten.TryGetValue(device.Id, out var earlier)
             && earlier != device.IpAddress
+            // A dispatch can search from an address a refused move found; only the saved one is reported back.
+            && store.Load().Devices.Any(saved => saved.Id == device.Id && StillBoundTo(saved, device))
             && unwritten.TryRemove(KeyValuePair.Create(device.Id, earlier)))
         {
             Relocated?.Invoke(this, new WizDeviceRelocated(device.Id, device.IpAddress, device.IpAddress, earlier));
