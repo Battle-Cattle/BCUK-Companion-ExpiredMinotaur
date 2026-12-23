@@ -58,6 +58,12 @@ public sealed class WizDeviceRelocator
     // How many moves from each address are queued or being saved; it stays stale until the last has finished.
     private readonly ConcurrentDictionary<(Guid Id, string Ip, string? Mac), int> moving = new();
 
+    // Held to read a move count and a mark together, and to change either in a way that could split that read.
+    private readonly Lock marks = new();
+
+    /// <summary>Runs between the two reads <see cref="IsMarked"/> makes, so a test can try to act between them.</summary>
+    internal Action? BetweenMarkReads { get; set; }
+
     /// <summary>Runs just after <see cref="IsStale"/> reads the mark, so a test can act before the caller does.</summary>
     internal Action? AfterStaleRead { get; set; }
 
@@ -85,9 +91,17 @@ public sealed class WizDeviceRelocator
     /// <returns>True while a move from this address is unfinished, or its mark hasn't been cleared.</returns>
     private bool IsMarked(WizDevice device)
     {
-        // Moves first: a save marks the address before it stops counting as one.
         var binding = Binding(device);
-        return (moving.TryGetValue(binding, out var count) && count > 0) || stale.ContainsKey(binding);
+        using var held = marks.EnterScope();
+
+        // Moves first: a save marks the address before it stops counting as one.
+        if (moving.TryGetValue(binding, out var count) && count > 0)
+        {
+            return true;
+        }
+
+        BetweenMarkReads?.Invoke();
+        return stale.ContainsKey(binding);
     }
 
     /// <summary>Looks for <paramref name="device"/> at a new address, by its MAC address.</summary>
@@ -142,20 +156,25 @@ public sealed class WizDeviceRelocator
     /// <param name="started">How many markings had been made when the search started.</param>
     private void ClearMark(WizDevice found, long started)
     {
+        using var held = marks.EnterScope();
         if (stale.TryGetValue(Binding(found), out var marking) && marking <= started)
         {
             stale.TryRemove(KeyValuePair.Create(Binding(found), marking));
         }
     }
 
-    /// <summary>Saves a move and reports it, unless it was refused.</summary>
+    /// <summary>Saves a move and reports it. A refused one is only reported if it's a return to the saved address.</summary>
     /// <param name="searched">The device as it was when the search started.</param>
     /// <param name="moved">The device at its new address.</param>
     private void SaveAndReport(WizDevice searched, WizDevice moved)
     {
         // Counted before waiting for the lock: the device has left this address however long the save is queued.
         var left = Binding(searched);
-        moving.AddOrUpdate(left, 1, (_, count) => count + 1);
+        using (marks.EnterScope())
+        {
+            moving.AddOrUpdate(left, 1, (_, count) => count + 1);
+        }
+
         using var held = commit.EnterScope();
         SaveResult result;
         try
@@ -169,8 +188,10 @@ public sealed class WizDeviceRelocator
         }
 
         // Not reported when the move was refused: an open window must not adopt (and save) this move.
+        // It may still be a return: a search from an unwritten address that found the device at the saved one.
         if (result == SaveResult.Refused)
         {
+            ReportIfSaved(moved);
             return;
         }
 

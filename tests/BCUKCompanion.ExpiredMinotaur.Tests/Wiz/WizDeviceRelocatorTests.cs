@@ -373,6 +373,54 @@ public sealed class WizDeviceRelocatorTests : IDisposable
     }
 
     [Fact]
+    public async Task ASearch_CannotClearAMarkWhileItIsBeingRead()
+    {
+        var device = SavedDevice("192.168.1.20");
+        answering.Add(new WizDiscoveredDevice("192.168.1.45", "ESP25_SHRGB_01", Mac));
+        var relocator = Relocator();
+        Directory.CreateDirectory(store.ConfigFilePath + ".tmp"); // Leaves the move unwritten.
+        await relocator.RelocateAsync(device, CancellationToken.None);
+        answering[0] = new WizDiscoveredDevice("192.168.1.20", "ESP25_SHRGB_01", Mac);
+
+        Thread? search = null;
+        relocator.BetweenMarkReads = () =>
+        {
+            relocator.BetweenMarkReads = null;
+            search = new Thread(() => relocator.RelocateAsync(device, CancellationToken.None).GetAwaiter().GetResult());
+            search.Start();
+            Assert.False(search.Join(TimeSpan.FromMilliseconds(500)));
+        };
+
+        Assert.True(relocator.IsStale(device));
+        Assert.True(search!.Join(TimeSpan.FromSeconds(5)));
+        Assert.False(relocator.IsStale(device));
+    }
+
+    [Fact]
+    public async Task AReturnFoundFromAnUnwrittenAddress_IsReported()
+    {
+        var device = SavedDevice("192.168.1.20");
+        answering.Add(new WizDiscoveredDevice("192.168.1.45", "ESP25_SHRGB_01", Mac));
+        var relocator = Relocator();
+        var listed = new List<WizDevice> { device };
+        relocator.Relocated += (_, e) =>
+        {
+            if (WizDeviceList.WithRelocation(listed, e) is var (index, moved))
+            {
+                listed[index] = moved;
+            }
+        };
+        Directory.CreateDirectory(store.ConfigFilePath + ".tmp"); // Leaves the move unwritten.
+        await relocator.RelocateAsync(device, CancellationToken.None);
+
+        // The same event still has the unwritten address, and finds the device back at its saved one.
+        answering[0] = new WizDiscoveredDevice("192.168.1.20", "ESP25_SHRGB_01", Mac);
+        await relocator.RelocateAsync(device with { IpAddress = "192.168.1.45" }, CancellationToken.None);
+
+        Assert.Equal("192.168.1.20", Assert.Single(listed).IpAddress);
+    }
+
+    [Fact]
     public async Task AMove_IsNotSavedWhileAnEarlierOneIsBeingReported()
     {
         var device = SavedDevice("192.168.1.20");
@@ -393,6 +441,7 @@ public sealed class WizDeviceRelocatorTests : IDisposable
             second = new Thread(() => relocator.RelocateAsync(moved, CancellationToken.None).GetAwaiter().GetResult());
             second.Start();
 
+            Assert.True(SpinWait.SpinUntil(() => relocator.IsStale(moved), TimeSpan.FromSeconds(5))); // Its move is queued.
             Assert.False(second.Join(TimeSpan.FromMilliseconds(500)));
             Assert.Equal("192.168.1.45", Assert.Single(store.Load().Devices).IpAddress);
         };
