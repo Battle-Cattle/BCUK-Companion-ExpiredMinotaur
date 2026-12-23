@@ -209,6 +209,26 @@ public sealed class WizEffectRunnerTests
     }
 
     [Fact]
+    public async Task RunAsync_ReplacedAfterItsFinalExchange_CountsAsCancelled()
+    {
+        using var device = new FakeWizDevice((_, _) => null);
+        WizEffectRunner? runner = null;
+        Task<WizEffectOutcome>? second = null;
+        using var cancel = new CancellationTokenSource();
+        runner = new WizEffectRunner(device.CreateClient(), clock)
+        {
+            FinalStateTimeout = TimeSpan.FromMilliseconds(100),
+            RunPlayed = () => second ??= runner?.RunAsync(device.IpAddress, Blink(1), cancel.Token),
+        };
+
+        var first = await runner.RunAsync(device.IpAddress, Blink(1)).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(WizEffectOutcome.Cancelled, first);
+        Assert.NotNull(second);
+        await second.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
     public async Task RunAsync_AfterStopAll_SendsNothing()
     {
         using var device = new FakeWizDevice((_, _) => Success);

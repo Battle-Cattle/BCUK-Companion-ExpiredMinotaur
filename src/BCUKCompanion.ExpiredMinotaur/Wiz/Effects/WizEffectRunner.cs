@@ -55,6 +55,9 @@ public sealed class WizEffectRunner
     /// </summary>
     internal TimeSpan FinalStateTimeout { get; init; } = TimeSpan.FromSeconds(2);
 
+    /// <summary>Called once a run has played, before it's forgotten; tests use it to start a newer one there.</summary>
+    internal Action? RunPlayed { get; init; }
+
     /// <summary>
     /// Plays an effect. Frames are sent without waiting for replies, and one that's overdue by the time the
     /// next is due is dropped. Once anything may have been sent, the final state is always sent too.
@@ -84,6 +87,8 @@ public sealed class WizEffectRunner
         var run = new Run(stop);
         var address = Normalize(ipAddress);
         var previous = Replace(address, run);
+        var replaced = false;
+        WizEffectOutcome outcome;
         try
         {
             if (previous is not null)
@@ -91,12 +96,16 @@ public sealed class WizEffectRunner
                 await previous.Finished.Task.ConfigureAwait(false);
             }
 
-            return await PlayInTurnAsync(address, effect, run).ConfigureAwait(false);
+            outcome = await PlayInTurnAsync(address, effect, run).ConfigureAwait(false);
+            RunPlayed?.Invoke();
         }
         finally
         {
-            await FinishAsync(address, run).ConfigureAwait(false);
+            replaced = await FinishAsync(address, run).ConfigureAwait(false);
         }
+
+        // A newer effect has the device now, so this one's unconfirmed final state no longer matters.
+        return replaced && outcome == WizEffectOutcome.FinalStateNotConfirmed ? WizEffectOutcome.Cancelled : outcome;
     }
 
     /// <summary>
@@ -179,24 +188,24 @@ public sealed class WizEffectRunner
             return WizEffectOutcome.Cancelled;
         }
 
-        var outcome = await PlayAsync(address, effect, run.Stop.Token).ConfigureAwait(false);
-        lock (gate)
-        {
-            // A newer effect has the device now, so this one's unconfirmed final state no longer matters.
-            var replaced = latest.GetValueOrDefault(address) != run;
-            return replaced && outcome == WizEffectOutcome.FinalStateNotConfirmed ? WizEffectOutcome.Cancelled : outcome;
-        }
+        return await PlayAsync(address, effect, run.Stop.Token).ConfigureAwait(false);
     }
 
     /// <summary>Forgets a run and lets the one that replaced it start.</summary>
     /// <param name="address">The device's address from <see cref="Normalize"/>.</param>
     /// <param name="run">The run that's over.</param>
-    /// <returns>A task completing once any cancellation of the run is done with its token source.</returns>
-    private async Task FinishAsync(string address, Run run)
+    /// <returns>
+    /// A task completing, once any cancellation of the run is done with its token source, with whether a newer run
+    /// had replaced it.
+    /// </returns>
+    private async Task<bool> FinishAsync(string address, Run run)
     {
+        bool replaced;
         lock (gate)
         {
-            if (latest.GetValueOrDefault(address) == run)
+            // Checked and removed in one step, so a newer run can't slip in between.
+            replaced = latest.GetValueOrDefault(address) != run;
+            if (!replaced)
             {
                 latest.Remove(address);
             }
@@ -204,6 +213,7 @@ public sealed class WizEffectRunner
 
         await run.Stopping.ConfigureAwait(false);
         run.Finished.SetResult();
+        return replaced;
     }
 
     /// <summary>Sends the frames, then the final state however they ended.</summary>
