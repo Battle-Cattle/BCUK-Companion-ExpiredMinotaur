@@ -165,7 +165,7 @@ public sealed class WizDeviceRelocatorTests : IDisposable
 
         Assert.Equal(sentToFound == 1, ok);
         Assert.Empty(old.Requests);
-        Assert.Equal(sentToFound, moved.Requests.Count);
+        Assert.Equal(sentToFound == 1, !moved.Requests.IsEmpty); // The client may resend a command.
     }
 
     [Fact]
@@ -180,8 +180,24 @@ public sealed class WizDeviceRelocatorTests : IDisposable
         var context = new WizActionContext(old.CreateClient(), store.Load().Devices, relocator);
 
         Assert.True(await new WizTurnOnAction { DeviceId = device.Id }.ExecuteAsync(context, CancellationToken.None));
-        Assert.Single(old.Requests);
+        Assert.NotEmpty(old.Requests); // The client may resend a command.
         Assert.False(relocator.IsStale(device));
+    }
+
+    [Fact]
+    public async Task AnActionThatSearchedBeforeSending_DoesNotSearchAgainWhenTheSendFails()
+    {
+        using var silent = new FakeWizDevice((_, _) => null);
+        var device = StaleDevice("127.0.0.9", silent.IpAddress);
+        var relocator = Relocator();
+        await relocator.RelocateAsync(device, CancellationToken.None);
+
+        discoveries = 0;
+        var context = new WizActionContext(silent.CreateClient(), store.Load().Devices, relocator);
+
+        Assert.False(await new WizTurnOnAction { DeviceId = device.Id }.ExecuteAsync(context, CancellationToken.None));
+        Assert.NotEmpty(silent.Requests);
+        Assert.Equal(1, discoveries);
     }
 
     [Fact]

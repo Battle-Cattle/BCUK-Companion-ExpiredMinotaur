@@ -57,7 +57,8 @@ public abstract class WizDeviceActionBase : IEventAction
 
     /// <summary>
     /// Sends the action to its device. If the device doesn't answer, looks it up by MAC address (it
-    /// may have a new IP address) and tries once more there.
+    /// may have a new IP address) and tries once more there. An address already known to be out of date is
+    /// searched for before sending instead, and not searched for again.
     /// </summary>
     /// <param name="context">Must provide a <see cref="WizActionContext"/>.</param>
     /// <param name="cancellationToken">Cancels the command.</param>
@@ -74,6 +75,7 @@ public abstract class WizDeviceActionBase : IEventAction
             throw new InvalidOperationException(InvalidIpMessage(device));
         }
 
+        var searchFirst = wiz.IsStale(device);
         if (await TargetAsync(wiz, device, cancellationToken).ConfigureAwait(false) is not { } target)
         {
             return false;
@@ -82,6 +84,12 @@ public abstract class WizDeviceActionBase : IEventAction
         if (await SendAsync(wiz.Client, target, cancellationToken).ConfigureAwait(false))
         {
             return true;
+        }
+
+        // One search per action: a second could toggle back a command that arrived but wasn't acknowledged.
+        if (searchFirst)
+        {
+            return false;
         }
 
         // No answer: its DHCP lease may have moved it. Look it up by MAC address and try once more there.
