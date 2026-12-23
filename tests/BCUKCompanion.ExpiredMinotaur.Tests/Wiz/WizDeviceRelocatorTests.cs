@@ -166,6 +166,7 @@ public sealed class WizDeviceRelocatorTests : IDisposable
         Assert.Equal(sentToFound == 1, ok);
         Assert.Empty(old.Requests);
         Assert.Equal(sentToFound == 1, !moved.Requests.IsEmpty); // The client may resend a command.
+        Assert.All(moved.Requests, request => Assert.Contains("setPilot", request));
     }
 
     [Fact]
@@ -181,6 +182,7 @@ public sealed class WizDeviceRelocatorTests : IDisposable
 
         Assert.True(await new WizTurnOnAction { DeviceId = device.Id }.ExecuteAsync(context, CancellationToken.None));
         Assert.NotEmpty(old.Requests); // The client may resend a command.
+        Assert.All(old.Requests, request => Assert.Contains("setPilot", request));
         Assert.False(relocator.IsStale(device));
     }
 
