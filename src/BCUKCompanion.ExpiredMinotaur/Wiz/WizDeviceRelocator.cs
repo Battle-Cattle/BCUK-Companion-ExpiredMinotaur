@@ -29,7 +29,8 @@ public sealed class WizDeviceRelocator
     /// <summary>
     /// Raised after a device is found at a new address that wasn't refused (see <see cref="RelocateAsync"/>), or
     /// back at its saved one after a move that couldn't be written, on whichever thread ran the action, so an
-    /// open Actions window can show (and keep) the address.
+    /// open Actions window can show (and keep) the address. Events arrive in the order the moves were saved, and
+    /// the next save waits for the handlers, so a handler must only queue its work.
     /// </summary>
     public event EventHandler<WizDeviceRelocated>? Relocated;
 
@@ -42,6 +43,9 @@ public sealed class WizDeviceRelocator
         this.discover = discover;
         this.store = store;
     }
+
+    // Held from a save until it's reported, so saves don't overlap and reports keep their order.
+    private readonly Lock commit = new();
 
     // The last address reported for a device whose write failed, by device id.
     private readonly ConcurrentDictionary<Guid, string> unwritten = new();
@@ -130,6 +134,7 @@ public sealed class WizDeviceRelocator
     /// <param name="moved">The device at its new address.</param>
     private void SaveAndReport(WizDevice searched, WizDevice moved)
     {
+        using var held = commit.EnterScope();
         var result = Save(searched, moved);
 
         // Not reported when the move was refused: an open window must not adopt (and save) this move.
@@ -149,9 +154,30 @@ public sealed class WizDeviceRelocator
 
     /// <summary>
     /// Reports a device found at its saved address while a listener may hold one that couldn't be written.
+    /// Skipped while a move is being saved, which is newer news; a later search reports it.
     /// </summary>
     /// <param name="device">The device at the address that was searched from.</param>
     private void ReportBack(WizDevice device)
+    {
+        // An action is waiting, so don't queue behind a save.
+        if (!commit.TryEnter())
+        {
+            return;
+        }
+
+        try
+        {
+            ReportIfSaved(device);
+        }
+        finally
+        {
+            commit.Exit();
+        }
+    }
+
+    /// <summary>The body of <see cref="ReportBack"/>, run while holding the lock that orders reports.</summary>
+    /// <param name="device">The device at the address that was searched from.</param>
+    private void ReportIfSaved(WizDevice device)
     {
         var mayHoldAnother = !stale.ContainsKey(Binding(device))
             && unwritten.TryGetValue(device.Id, out var earlier)
