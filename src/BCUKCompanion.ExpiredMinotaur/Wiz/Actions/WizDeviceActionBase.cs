@@ -94,6 +94,7 @@ public abstract class WizDeviceActionBase : IEventAction
 
         // No answer: its DHCP lease may have moved it. Look it up by MAC address and try once more there.
         return await wiz.RelocateAsync(target, cancellationToken).ConfigureAwait(false) is { } moved
+            && !wiz.IsStale(moved)
             && await SendAsync(wiz.Client, moved, cancellationToken).ConfigureAwait(false);
     }
 
@@ -115,9 +116,8 @@ public abstract class WizDeviceActionBase : IEventAction
         // Only this action's own search decides: another event clearing the mark confirms nothing here.
         var found = await wiz.LocateAsync(device, cancellationToken).ConfigureAwait(false);
 
-        // Still marked at the listed address means a newer search has seen it leave.
-        var usable = found is not null && (found.IpAddress != device.IpAddress || !wiz.IsStale(device));
-        return (usable ? found : null, true);
+        // Still marked where it was found means a newer search has seen it leave.
+        return (found is not null && !wiz.IsStale(found) ? found : null, true);
     }
 
     /// <summary>The message for a device whose saved IP address can't be used.</summary>

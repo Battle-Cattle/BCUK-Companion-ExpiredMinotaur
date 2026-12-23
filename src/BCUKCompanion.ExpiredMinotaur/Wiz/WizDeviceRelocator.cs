@@ -7,8 +7,11 @@ namespace BCUKCompanion.ExpiredMinotaur.Wiz;
 /// <summary>A WiZ device found again at a new IP address.</summary>
 /// <param name="DeviceId">The saved device's <see cref="WizDevice.Id"/>.</param>
 /// <param name="OldIpAddress">The address it no longer answered at.</param>
-/// <param name="NewIpAddress">The address it answered from, now saved.</param>
-public sealed record WizDeviceRelocated(Guid DeviceId, string OldIpAddress, string NewIpAddress);
+/// <param name="NewIpAddress">The address it answered from.</param>
+/// <param name="UnwrittenIpAddress">
+/// An address reported earlier that couldn't be written to the file, which a listener may still hold; null when there is none.
+/// </param>
+public sealed record WizDeviceRelocated(Guid DeviceId, string OldIpAddress, string NewIpAddress, string? UnwrittenIpAddress = null);
 
 /// <summary>
 /// Finds a WiZ device again after its IP address changed (a new DHCP lease, a router reboot):
@@ -24,8 +27,10 @@ public sealed class WizDeviceRelocator
     private readonly ActionsConfigStore store;
 
     /// <summary>
-    /// Raised after a device is found at a new address and saved, on whichever thread ran the
-    /// action, so an open Actions window can show (and keep) the new address.
+    /// Raised after a device is found at a new address that wasn't refused (see <see cref="RelocateAsync"/>), or
+    /// back at its saved one after a move that couldn't be written, on whichever thread ran the action, so an
+    /// open Actions window can show (and keep) the address. Events arrive in the order the moves were saved, and
+    /// the next save waits for the handlers, so a handler must only queue its work.
     /// </summary>
     public event EventHandler<WizDeviceRelocated>? Relocated;
 
@@ -39,13 +44,34 @@ public sealed class WizDeviceRelocator
         this.store = store;
     }
 
-    // Addresses a device was found to have left but that are still in the config, for the life of the app.
-    // Each value numbers the marking, so a search only clears the mark that was there when it started.
+    // Held from a save until it's reported, so saves don't overlap and reports keep their order.
+    private readonly Lock commit = new();
+
+    // The last address reported for a device whose write failed, by device id.
+    private readonly ConcurrentDictionary<Guid, string> unwritten = new();
+
+    // Addresses a device was found to have left, for the life of the app.
+    // Each value numbers the marking, so a search only clears a mark made before it started.
     private readonly ConcurrentDictionary<(Guid Id, string Ip, string? Mac), long> stale = new();
     private long markings;
 
+    // How many moves from each address are queued or being saved; it stays stale until the last has finished.
+    private readonly ConcurrentDictionary<(Guid Id, string Ip, string? Mac), int> moving = new();
+
+    // Held to read a move count and a mark together, and to change either in a way that could split that read.
+    private readonly Lock marks = new();
+
+    /// <summary>Runs between the two reads <see cref="IsMarked"/> makes, so a test can try to act between them.</summary>
+    internal Action? BetweenMarkReads { get; set; }
+
     /// <summary>Runs just after <see cref="IsStale"/> reads the mark, so a test can act before the caller does.</summary>
     internal Action? AfterStaleRead { get; set; }
+
+    /// <summary>Runs after a save has marked the old address and before it writes, so a test can act in between.</summary>
+    internal Action? BeforeWrite { get; set; }
+
+    /// <summary>Runs as a return is about to be reported, so a test can act before the unwritten address is taken.</summary>
+    internal Action? BeforeReturnTaken { get; set; }
 
     /// <summary>
     /// Whether the device has been found somewhere other than this address, which the list may still show.
@@ -55,9 +81,27 @@ public sealed class WizDeviceRelocator
     /// <returns>True until the device is found back at this address; false for a record with another address or MAC.</returns>
     public bool IsStale(WizDevice device)
     {
-        var marked = stale.ContainsKey(Binding(device));
+        var marked = IsMarked(device);
         AfterStaleRead?.Invoke();
         return marked;
+    }
+
+    /// <summary>The check behind <see cref="IsStale"/>.</summary>
+    /// <param name="device">The device as listed.</param>
+    /// <returns>True while a move from this address is unfinished, or its mark hasn't been cleared.</returns>
+    private bool IsMarked(WizDevice device)
+    {
+        var binding = Binding(device);
+        using var held = marks.EnterScope();
+
+        // Moves first: a save marks the address before it stops counting as one.
+        if (moving.TryGetValue(binding, out var count) && count > 0)
+        {
+            return true;
+        }
+
+        BetweenMarkReads?.Invoke();
+        return stale.ContainsKey(binding);
     }
 
     /// <summary>Looks for <paramref name="device"/> at a new address, by its MAC address.</summary>
@@ -83,32 +127,136 @@ public sealed class WizDeviceRelocator
     /// <returns>A task whose result is the device where this search found it, or null when it has no MAC address or wasn't found.</returns>
     internal async Task<WizDevice?> LocateAsync(WizDevice device, CancellationToken cancellationToken)
     {
-        var wasMarked = stale.TryGetValue(Binding(device), out var marking);
+        var started = Interlocked.Read(ref markings);
         if (device.MacAddress is not { } mac
             || await FindAsync(mac, cancellationToken).ConfigureAwait(false) is not { } address)
         {
             return null;
         }
 
+        var found = address == device.IpAddress ? device : device with { IpAddress = address };
+        ClearMark(found, started);
         if (address == device.IpAddress)
         {
-            // Another search may have marked it again since this one started; that newer mark stays.
-            if (wasMarked)
-            {
-                stale.TryRemove(KeyValuePair.Create(Binding(device), marking));
-            }
-
-            return device;
+            ReportBack(device);
         }
-
-        var moved = device with { IpAddress = address };
-        if (Save(device, moved))
+        else
         {
-            // Not raised when the move was refused: an open window must not adopt (and save) this move.
-            Relocated?.Invoke(this, new WizDeviceRelocated(device.Id, device.IpAddress, address));
+            SaveAndReport(device, found);
         }
 
-        return moved;
+        return found;
+    }
+
+    /// <summary>
+    /// Drops the mark on an address the device has just answered from. A mark made since the search
+    /// started is newer news than the answer, and stays.
+    /// </summary>
+    /// <param name="found">The device where the search found it.</param>
+    /// <param name="started">How many markings had been made when the search started.</param>
+    private void ClearMark(WizDevice found, long started)
+    {
+        using var held = marks.EnterScope();
+        if (stale.TryGetValue(Binding(found), out var marking) && marking <= started)
+        {
+            stale.TryRemove(KeyValuePair.Create(Binding(found), marking));
+        }
+    }
+
+    /// <summary>Saves a move and reports it. A refused one is only reported if it's a return to the saved address.</summary>
+    /// <param name="searched">The device as it was when the search started.</param>
+    /// <param name="moved">The device at its new address.</param>
+    private void SaveAndReport(WizDevice searched, WizDevice moved)
+    {
+        // Counted before waiting for the lock: the device has left this address however long the save is queued.
+        var left = Binding(searched);
+        using (marks.EnterScope())
+        {
+            moving.AddOrUpdate(left, 1, (_, count) => count + 1);
+        }
+
+        using var held = commit.EnterScope();
+        SaveResult result;
+        try
+        {
+            result = Save(searched, moved);
+        }
+        finally
+        {
+            moving.AddOrUpdate(left, 0, (_, count) => count - 1);
+            moving.TryRemove(KeyValuePair.Create(left, 0));
+        }
+
+        // Not reported when the move was refused: an open window must not adopt (and save) this move.
+        // It may still be a return: a search from an unwritten address that found the device at the saved one.
+        if (result == SaveResult.Refused)
+        {
+            ReportIfSaved(moved);
+            return;
+        }
+
+        unwritten.TryRemove(moved.Id, out var earlier);
+        if (result == SaveResult.Failed)
+        {
+            unwritten[moved.Id] = moved.IpAddress;
+        }
+
+        Relocated?.Invoke(this, new WizDeviceRelocated(moved.Id, searched.IpAddress, moved.IpAddress, earlier));
+    }
+
+    /// <summary>
+    /// Reports a device found at its saved address while a listener may hold one that couldn't be written.
+    /// Waits for a move being saved, which may be newer news than this return.
+    /// </summary>
+    /// <param name="device">The device at the address that was searched from.</param>
+    private void ReportBack(WizDevice device)
+    {
+        // Nothing unwritten means nothing to report, so an action needn't queue behind a save.
+        if (!unwritten.ContainsKey(device.Id))
+        {
+            return;
+        }
+
+        using var held = commit.EnterScope();
+        ReportIfSaved(device);
+    }
+
+    /// <summary>The body of <see cref="ReportBack"/>, run while holding the lock that orders reports.</summary>
+    /// <param name="device">The device at the address that was searched from.</param>
+    private void ReportIfSaved(WizDevice device)
+    {
+        var mayHoldAnother = !IsMarked(device)
+            && unwritten.TryGetValue(device.Id, out var earlier)
+            && earlier != device.IpAddress;
+
+        // A dispatch can search from an address a refused move found; only the saved one is reported back.
+        if (!mayHoldAnother || !IsSaved(device))
+        {
+            return;
+        }
+
+        BeforeReturnTaken?.Invoke();
+        if (unwritten.TryRemove(device.Id, out var held))
+        {
+            Relocated?.Invoke(this, new WizDeviceRelocated(device.Id, device.IpAddress, device.IpAddress, held));
+        }
+    }
+
+    /// <summary>Whether the file has the device at this address and MAC.</summary>
+    /// <param name="device">The device to look for.</param>
+    /// <returns>True when a saved record matches its id, address and MAC; false too when the file can't be read.</returns>
+    private bool IsSaved(WizDevice device)
+    {
+        try
+        {
+            return store.Load().Devices.Any(saved => saved.Id == device.Id && StillBoundTo(saved, device));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The report can wait for a later search; the action waiting on this one mustn't fail for it.
+            Debug.WriteLine($"Couldn't check Wiz device '{device.Name}' is saved at {device.IpAddress}: {ex.Message}");
+            return false;
+        }
     }
 
     /// <summary>Runs discovery until a device with <paramref name="mac"/> answers.</summary>
@@ -135,15 +283,18 @@ public sealed class WizDeviceRelocator
     /// </summary>
     /// <param name="searched">The device as it was when the search started.</param>
     /// <param name="moved">The device at its new address.</param>
-    /// <returns>False when the move was refused (nothing written); otherwise true, even if the write failed.</returns>
-    private bool Save(WizDevice searched, WizDevice moved)
+    /// <returns>Whether the move was written, refused or couldn't be written.</returns>
+    private SaveResult Save(WizDevice searched, WizDevice moved)
     {
-        // The device has left this address, whether or not the write works. Marked before writing, under a new
-        // number, so a search that started earlier can't clear the mark at any point after this.
-        stale[Binding(searched)] = Interlocked.Increment(ref markings);
-        var allowed = true;
+        // The device has left this address, whether or not the write works. No search can clear the mark
+        // while the write is pending, nor, once it's numbered, one that started before the write finished.
+        stale[Binding(searched)] = long.MaxValue;
+
+        // Only true once the saved record has been checked: reading the file can fail first.
+        var allowed = false;
         try
         {
+            BeforeWrite?.Invoke();
             store.Update(config =>
             {
                 var index = config.Devices.FindIndex(d => d.Id == moved.Id);
@@ -166,9 +317,27 @@ public sealed class WizDeviceRelocator
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Debug.WriteLine($"Couldn't save Wiz device '{moved.Name}' at its new address {moved.IpAddress}: {ex.Message}");
+            return allowed ? SaveResult.Failed : SaveResult.Refused;
+        }
+        finally
+        {
+            stale[Binding(searched)] = Interlocked.Increment(ref markings);
         }
 
-        return allowed;
+        return allowed ? SaveResult.Written : SaveResult.Refused;
+    }
+
+    /// <summary>What became of a move <see cref="Save"/> tried to write.</summary>
+    private enum SaveResult
+    {
+        /// <summary>The new address is in the file.</summary>
+        Written,
+
+        /// <summary>The record had changed or gone, or another has the address, so nothing was written.</summary>
+        Refused,
+
+        /// <summary>The file couldn't be written.</summary>
+        Failed,
     }
 
     /// <summary>The parts of a record that say where to reach its device.</summary>

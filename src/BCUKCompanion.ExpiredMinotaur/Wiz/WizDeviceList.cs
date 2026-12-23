@@ -98,7 +98,9 @@ internal static class WizDeviceList
                 continue;
             }
 
-            return SameAddress(device.IpAddress, relocated.OldIpAddress)
+            var held = SameAddress(device.IpAddress, relocated.OldIpAddress)
+                || (relocated.UnwrittenIpAddress is { } unwritten && SameAddress(device.IpAddress, unwritten));
+            return held
                 && !IsDuplicateIp(devices, relocated.NewIpAddress, exceptId: device.Id)
                 ? (i, device with { IpAddress = relocated.NewIpAddress })
                 : null;
