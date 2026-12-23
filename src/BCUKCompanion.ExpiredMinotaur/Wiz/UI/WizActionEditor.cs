@@ -35,8 +35,14 @@ public sealed class WizActionEditor : EventActionEditor
 
     private static readonly WizActionKindOption FlashOption = new(WizFlashAction.ActionKind, "Flash");
 
+    private static readonly WizActionKindOption SaveStateOption = new(WizSaveStateAction.ActionKind, "SaveState");
+    private static readonly WizActionKindOption RestoreStateOption = new(WizRestoreStateAction.ActionKind, "RestoreState");
+
     private static readonly WizActionKindOption[] AllWizKinds =
-        [TurnOnOption, TurnOffOption, ToggleOption, SetBrightnessOption, SetColorOption, SetColorTemperatureOption, FlashOption];
+    [
+        TurnOnOption, TurnOffOption, ToggleOption, SetBrightnessOption, SetColorOption, SetColorTemperatureOption, FlashOption,
+        SaveStateOption, RestoreStateOption,
+    ];
 
     private readonly IReadOnlyList<WizDevice> devices;
 
@@ -58,6 +64,9 @@ public sealed class WizActionEditor : EventActionEditor
     private readonly TextBlock colorTempValueText = new();
 
     private readonly WizFlashPanel flash = new();
+
+    private readonly StackPanel slotPanel;
+    private readonly System.Windows.Controls.TextBox slotBox = new();
 
     /// <summary>Creates the editor, preselecting the first device if there is one.</summary>
     /// <param name="devices">The configured Wiz devices an action can target.</param>
@@ -116,6 +125,12 @@ public sealed class WizActionEditor : EventActionEditor
             },
         };
 
+        slotPanel = new StackPanel
+        {
+            Margin = new Thickness(0, 0, 0, 8),
+            Children = { new TextBlock { Text = "Slot name (optional)" }, slotBox },
+        };
+
         View = new StackPanel
         {
             Children =
@@ -135,6 +150,7 @@ public sealed class WizActionEditor : EventActionEditor
                 colorPanel,
                 colorTempPanel,
                 flash.TimingView,
+                slotPanel,
             },
         };
 
@@ -194,6 +210,9 @@ public sealed class WizActionEditor : EventActionEditor
             case WizFlashAction flashing:
                 LoadFlash(flashing);
                 break;
+            case WizStateSlotAction state:
+                slotBox.Text = state.Slot;
+                break;
         }
     }
 
@@ -246,6 +265,8 @@ public sealed class WizActionEditor : EventActionEditor
             WizTurnOnAction.ActionKind => new WizTurnOnAction { DeviceId = device.Id },
             WizTurnOffAction.ActionKind => new WizTurnOffAction { DeviceId = device.Id },
             WizToggleAction.ActionKind => new WizToggleAction { DeviceId = device.Id },
+            WizSaveStateAction.ActionKind => new WizSaveStateAction { DeviceId = device.Id, Slot = slotBox.Text },
+            WizRestoreStateAction.ActionKind => new WizRestoreStateAction { DeviceId = device.Id, Slot = slotBox.Text },
             WizSetBrightnessAction.ActionKind => new WizSetBrightnessAction { DeviceId = device.Id, Brightness = (int)brightnessSlider.Value },
             WizSetColorAction.ActionKind => new WizSetColorAction { DeviceId = device.Id, R = (byte)rSlider.Value, G = (byte)gSlider.Value, B = (byte)bSlider.Value },
             WizSetColorTemperatureAction.ActionKind => new WizSetColorTemperatureAction { DeviceId = device.Id, ColorTemperatureKelvin = (int)colorTempSlider.Value },
@@ -279,6 +300,7 @@ public sealed class WizActionEditor : EventActionEditor
         colorTempPanel.Visibility = Show(kind == SetColorTemperatureOption.Kind || (flashing && flash.Light == WizFlashLight.White));
         flash.LightView.Visibility = Show(flashing);
         flash.TimingView.Visibility = Show(flashing);
+        slotPanel.Visibility = Show(kind == SaveStateOption.Kind || kind == RestoreStateOption.Kind);
     }
 
     /// <summary>The visibility for a part of the editor.</summary>

@@ -28,6 +28,14 @@ public sealed class WizClientParsingTests
     }
 
     [Fact]
+    public void ParsePilotStatus_ReadsSceneAndWhiteChannels()
+    {
+        var status = WizClient.ParsePilotStatus("""{"result":{"sceneId":4,"speed":120,"c":10,"w":20}}""");
+
+        Assert.Equal(new WizPilotStatus(null, null, null, null, null, null, 4, 120, 10, 20), status);
+    }
+
+    [Fact]
     public void ParsePilotStatus_PlugWithoutStateField_LeavesStateUnknown()
     {
         var status = WizClient.ParsePilotStatus("""{"method":"getPilot","result":{"mac":"a8bb50000001"}}""");

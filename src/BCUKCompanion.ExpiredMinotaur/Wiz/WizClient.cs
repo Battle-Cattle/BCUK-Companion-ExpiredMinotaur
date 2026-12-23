@@ -24,7 +24,13 @@ public sealed record WizDiscoveredDevice(string IpAddress, string ModuleName, st
 /// <param name="G">Green component of the colour.</param>
 /// <param name="B">Blue component of the colour.</param>
 /// <param name="Temp">Colour temperature, in kelvin.</param>
-public sealed record WizPilotStatus(bool? State, int? Dimming, byte? R, byte? G, byte? B, int? Temp);
+/// <param name="SceneId">The built-in scene playing; 0 or null when none is.</param>
+/// <param name="Speed">The scene's animation speed.</param>
+/// <param name="C">Level of the cold white channel.</param>
+/// <param name="W">Level of the warm white channel.</param>
+public sealed record WizPilotStatus(
+    bool? State, int? Dimming, byte? R, byte? G, byte? B, int? Temp,
+    int? SceneId = null, int? Speed = null, byte? C = null, byte? W = null);
 
 /// <summary>
 /// Talks to WiZ lights and plugs over their LAN protocol: JSON commands in UDP datagrams to port
@@ -34,6 +40,9 @@ public sealed class WizClient
 {
     /// <summary>The UDP port every WiZ device listens on.</summary>
     private const int WizPort = 38899;
+
+    /// <summary>The device states saved for restoring; they last as long as this client.</summary>
+    internal WizStateStore SavedStates { get; } = new();
 
     /// <summary>Plays effects through this client; created on first use.</summary>
     private WizEffectRunner? effects;
@@ -205,7 +214,12 @@ public sealed class WizClient
             byte? b = result.TryGetProperty("b", out var bEl) ? bEl.GetByte() : null;
             int? temp = result.TryGetProperty("temp", out var tempEl) ? tempEl.GetInt32() : null;
 
-            return new WizPilotStatus(state, dimming, r, g, b, temp);
+            int? sceneId = result.TryGetProperty("sceneId", out var sceneEl) ? sceneEl.GetInt32() : null;
+            int? speed = result.TryGetProperty("speed", out var speedEl) ? speedEl.GetInt32() : null;
+            byte? c = result.TryGetProperty("c", out var cEl) ? cEl.GetByte() : null;
+            byte? w = result.TryGetProperty("w", out var wEl) ? wEl.GetByte() : null;
+
+            return new WizPilotStatus(state, dimming, r, g, b, temp, sceneId, speed, c, w);
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
         {
