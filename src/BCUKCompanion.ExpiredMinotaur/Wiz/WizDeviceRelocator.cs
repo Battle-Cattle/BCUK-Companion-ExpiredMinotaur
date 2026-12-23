@@ -140,6 +140,8 @@ public sealed class WizDeviceRelocator
     /// <param name="moved">The device at its new address.</param>
     private void SaveAndReport(WizDevice searched, WizDevice moved)
     {
+        // Marked before waiting for the lock: the device has left this address however long the save is queued.
+        stale[Binding(searched)] = long.MaxValue;
         using var held = commit.EnterScope();
         var result = Save(searched, moved);
 
@@ -160,25 +162,19 @@ public sealed class WizDeviceRelocator
 
     /// <summary>
     /// Reports a device found at its saved address while a listener may hold one that couldn't be written.
-    /// Skipped while a move is being saved, which is newer news; a later search reports it.
+    /// Waits for a move being saved, which may be newer news than this return.
     /// </summary>
     /// <param name="device">The device at the address that was searched from.</param>
     private void ReportBack(WizDevice device)
     {
-        // An action is waiting, so don't queue behind a save.
-        if (!commit.TryEnter())
+        // Nothing unwritten means nothing to report, so an action needn't queue behind a save.
+        if (!unwritten.ContainsKey(device.Id))
         {
             return;
         }
 
-        try
-        {
-            ReportIfSaved(device);
-        }
-        finally
-        {
-            commit.Exit();
-        }
+        using var held = commit.EnterScope();
+        ReportIfSaved(device);
     }
 
     /// <summary>The body of <see cref="ReportBack"/>, run while holding the lock that orders reports.</summary>

@@ -405,7 +405,7 @@ public sealed class WizDeviceRelocatorTests : IDisposable
     }
 
     [Fact]
-    public async Task AReturn_IsNotReportedWhileAMoveIsBeingReported()
+    public async Task AReturnFoundWhileAMoveIsBeingReported_IsReportedAfterIt()
     {
         const string otherMac = "a8bb50445566";
         var device = SavedDevice("192.168.1.20");
@@ -419,6 +419,7 @@ public sealed class WizDeviceRelocatorTests : IDisposable
         Directory.Delete(blocker);
 
         var reported = new List<Guid>();
+        Thread? search = null;
         relocator.Relocated += (_, e) =>
         {
             reported.Add(e.DeviceId);
@@ -429,17 +430,40 @@ public sealed class WizDeviceRelocatorTests : IDisposable
 
             // The first device answers at its saved address while the other's move is being reported.
             answering[0] = new WizDiscoveredDevice("192.168.1.20", "ESP25_SHRGB_01", Mac);
-            var search = new Thread(() => relocator.RelocateAsync(device, CancellationToken.None).GetAwaiter().GetResult());
+            search = new Thread(() => relocator.RelocateAsync(device, CancellationToken.None).GetAwaiter().GetResult());
             search.Start();
-            Assert.True(search.Join(TimeSpan.FromSeconds(5)));
+            Assert.False(search.Join(TimeSpan.FromMilliseconds(500)));
         };
         answering[0] = new WizDiscoveredDevice("192.168.1.61", "ESP25_SHRGB_01", otherMac);
         await relocator.RelocateAsync(other, CancellationToken.None);
-        Assert.Equal([other.Id], reported);
+        Assert.True(search!.Join(TimeSpan.FromSeconds(5)));
 
-        answering[0] = new WizDiscoveredDevice("192.168.1.20", "ESP25_SHRGB_01", Mac);
-        await relocator.RelocateAsync(device, CancellationToken.None); // Reported by a later search.
         Assert.Equal([other.Id, device.Id], reported);
+    }
+
+    [Fact]
+    public async Task AMoveWaitingForAnotherSave_HasAlreadyMarkedTheAddressItLeft()
+    {
+        const string otherMac = "a8bb50445566";
+        var device = SavedDevice("192.168.1.20");
+        var other = device with { Id = Guid.NewGuid(), IpAddress = "192.168.1.60", MacAddress = otherMac };
+        store.Save(new ActionsConfig { Devices = [device, other] });
+        answering.Add(new WizDiscoveredDevice("192.168.1.45", "ESP25_SHRGB_01", Mac));
+        answering.Add(new WizDiscoveredDevice("192.168.1.61", "ESP25_SHRGB_01", otherMac));
+        var relocator = Relocator();
+        Thread? waiting = null;
+        relocator.BeforeWrite = () =>
+        {
+            relocator.BeforeWrite = null;
+            waiting = new Thread(() => relocator.RelocateAsync(other, CancellationToken.None).GetAwaiter().GetResult());
+            waiting.Start();
+            Assert.True(SpinWait.SpinUntil(() => relocator.IsStale(other), TimeSpan.FromSeconds(5)));
+            Assert.True(waiting.IsAlive);
+        };
+
+        await relocator.RelocateAsync(device, CancellationToken.None);
+
+        Assert.True(waiting!.Join(TimeSpan.FromSeconds(5)));
     }
 
     [Fact]
