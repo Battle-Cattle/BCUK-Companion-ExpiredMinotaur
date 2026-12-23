@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using BCUKCompanion.ExpiredMinotaur.Wiz.Effects;
 
 namespace BCUKCompanion.ExpiredMinotaur.Wiz;
 
@@ -33,6 +34,19 @@ public sealed class WizClient
 {
     /// <summary>The UDP port every WiZ device listens on.</summary>
     private const int WizPort = 38899;
+
+    /// <summary>Plays effects through this client; created on first use.</summary>
+    private WizEffectRunner? effects;
+
+    /// <summary>Times this client's effects; tests replace it so frames don't depend on the clock.</summary>
+    internal TimeProvider EffectClock { get; init; } = TimeProvider.System;
+
+    /// <summary>
+    /// Plays effects through this client. There's one per client, so a new effect on a device replaces the one
+    /// already playing whichever action started it.
+    /// </summary>
+    internal WizEffectRunner Effects =>
+        LazyInitializer.EnsureInitialized(ref effects, () => new WizEffectRunner(this, EffectClock));
 
     /// <summary>The port commands and discovery requests are sent to.</summary>
     private readonly int port;

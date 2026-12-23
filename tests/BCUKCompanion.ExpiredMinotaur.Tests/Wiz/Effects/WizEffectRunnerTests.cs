@@ -182,6 +182,135 @@ public sealed class WizEffectRunnerTests
         Assert.Equal(WizEffectOutcome.FinalStateNotConfirmed, outcome);
     }
 
+    [Fact]
+    public async Task RunAsync_ReplacedWithoutAConfirmedFinalState_CountsAsCancelled()
+    {
+        var finalArrived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lit = 0;
+        using var device = new FakeWizDevice((request, _) =>
+        {
+            lit += request == On ? 1 : 0;
+            if (request == Final)
+            {
+                finalArrived.TrySetResult();
+            }
+
+            // Nothing from the first effect is answered; the second is.
+            return lit > 1 ? Success : null;
+        });
+        using var replacementIn = new ManualResetEventSlim();
+        var runner = new WizEffectRunner(device.CreateClient(), clock)
+        {
+            FinalStateTimeout = TimeSpan.FromMilliseconds(100),
+
+            // Holds the first run back from finishing until the second has replaced it.
+            RunPlayed = () => replacementIn.Wait(TimeSpan.FromSeconds(10)),
+        };
+
+        var first = runner.RunAsync(device.IpAddress, Blink(1));
+        await finalArrived.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var second = runner.RunAsync(device.IpAddress, Blink(1));
+        replacementIn.Set();
+
+        Assert.Equal(WizEffectOutcome.Cancelled, await first.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal(WizEffectOutcome.Completed, await second.WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
+    [Fact]
+    public async Task RunAsync_ReplacedAfterItsFinalExchange_CountsAsCancelled()
+    {
+        using var device = new FakeWizDevice((_, _) => null);
+        WizEffectRunner? runner = null;
+        Task<WizEffectOutcome>? second = null;
+        using var cancel = new CancellationTokenSource();
+        runner = new WizEffectRunner(device.CreateClient(), clock)
+        {
+            FinalStateTimeout = TimeSpan.FromMilliseconds(100),
+            RunPlayed = () => second ??= runner?.RunAsync(device.IpAddress, Blink(1), cancel.Token),
+        };
+
+        var first = await runner.RunAsync(device.IpAddress, Blink(1)).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(WizEffectOutcome.Cancelled, first);
+        Assert.NotNull(second);
+        await second.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    public async Task RunAsync_ReplacedByOneThatWillNotPlay_StaysUnconfirmed()
+    {
+        using var device = new FakeWizDevice((_, _) => null);
+        WizEffectRunner? runner = null;
+        Task<WizEffectOutcome>? second = null;
+        using var cancel = new CancellationTokenSource();
+        var turns = 0;
+        runner = new WizEffectRunner(device.CreateClient(), clock)
+        {
+            FinalStateTimeout = TimeSpan.FromMilliseconds(100),
+            RunPlayed = () => second ??= runner?.RunAsync(device.IpAddress, Blink(1), cancel.Token),
+
+            // The newer effect is still alive when the first finishes, and is cancelled as its turn comes.
+            RunStarting = () =>
+            {
+                if (Interlocked.Increment(ref turns) == 2)
+                {
+                    cancel.Cancel();
+                }
+            },
+        };
+
+        var first = await runner.RunAsync(device.IpAddress, Blink(1)).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(WizEffectOutcome.FinalStateNotConfirmed, first);
+        Assert.NotNull(second);
+        Assert.Equal(WizEffectOutcome.Cancelled, await second.WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
+    [Fact]
+    public async Task RunAsync_ReplacedByOneThatIsItselfReplaced_CountsAsCancelled()
+    {
+        using var device = new FakeWizDevice((_, _) => null);
+        WizEffectRunner? runner = null;
+        Task<WizEffectOutcome>? second = null;
+        Task<WizEffectOutcome>? third = null;
+        runner = new WizEffectRunner(device.CreateClient(), clock)
+        {
+            FinalStateTimeout = TimeSpan.FromMilliseconds(100),
+
+            // The second never plays, but the third, which replaces it, does.
+            RunPlayed = () =>
+            {
+                if (second is null)
+                {
+                    second = runner?.RunAsync(device.IpAddress, Blink(1));
+                    third = runner?.RunAsync(device.IpAddress, Blink(1));
+                }
+            },
+        };
+
+        var first = await runner.RunAsync(device.IpAddress, Blink(1)).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(WizEffectOutcome.Cancelled, first);
+        Assert.NotNull(second);
+        Assert.NotNull(third);
+        Assert.Equal(WizEffectOutcome.Cancelled, await second.WaitAsync(TimeSpan.FromSeconds(10)));
+        await third.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    public async Task RunAsync_AfterStopAll_SendsNothing()
+    {
+        using var device = new FakeWizDevice((_, _) => Success);
+        var runner = Runner(device);
+        await runner.StopAllAsync();
+
+        var outcome = await runner.RunAsync(device.IpAddress, Blink(1)).WaitAsync(TimeSpan.FromSeconds(5));
+
+        await device.DrainAsync();
+        Assert.Equal(WizEffectOutcome.Cancelled, outcome);
+        Assert.Empty(device.Requests);
+    }
+
     [Theory]
     [InlineData("127.1")]
     [InlineData("::ffff:127.0.0.1")]
