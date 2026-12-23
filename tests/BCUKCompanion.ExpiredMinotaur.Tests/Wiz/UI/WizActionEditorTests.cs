@@ -95,7 +95,7 @@ public sealed class WizActionEditorTests
             kindCombo.SelectedIndex = 1; // TurnOff
             deviceCombo.SelectedItem = Plug;
 
-            Assert.Equal(["TurnOn", "TurnOff", "Toggle", "Flash"], kindCombo.Items.Cast<object>().Select(o => o.ToString()));
+            Assert.Equal(["TurnOn", "TurnOff", "Toggle", "Flash", "SaveState", "RestoreState"], kindCombo.Items.Cast<object>().Select(o => o.ToString()));
             Assert.Equal("TurnOff", kindCombo.SelectedItem?.ToString());
         });
     }
