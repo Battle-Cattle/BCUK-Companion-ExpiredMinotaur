@@ -21,8 +21,15 @@ internal static class WizFlashEffect
     /// <param name="on">What the device shows while lit.</param>
     /// <param name="final">What it's left showing.</param>
     /// <returns>The effect; check it with <see cref="WizEffect.Validate"/>.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The rate is outside the range.</exception>
     public static WizEffect Create(double rate, TimeSpan duration, WizFrame on, WizFrame final)
     {
+        // Checked here too: a rate of zero or less would add frames until memory ran out.
+        if (rate is not (>= MinRate and <= MaxRate))
+        {
+            throw new ArgumentOutOfRangeException(nameof(rate), rate, $"The rate must be {MinRate} to {MaxRate}.");
+        }
+
         var half = TimeSpan.FromTicks((long)Math.Round(TimeSpan.TicksPerSecond / (2 * rate)));
         var off = new WizFrame(false);
         var frames = new List<WizTimedFrame>();

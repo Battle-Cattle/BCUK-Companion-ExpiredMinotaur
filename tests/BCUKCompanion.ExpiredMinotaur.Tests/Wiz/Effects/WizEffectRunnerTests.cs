@@ -198,11 +198,19 @@ public sealed class WizEffectRunnerTests
             // Nothing from the first effect is answered; the second is.
             return lit > 1 ? Success : null;
         });
-        var runner = new WizEffectRunner(device.CreateClient(), clock) { FinalStateTimeout = TimeSpan.FromSeconds(1) };
+        using var replacementIn = new ManualResetEventSlim();
+        var runner = new WizEffectRunner(device.CreateClient(), clock)
+        {
+            FinalStateTimeout = TimeSpan.FromMilliseconds(100),
+
+            // Holds the first run back from finishing until the second has replaced it.
+            RunPlayed = () => replacementIn.Wait(TimeSpan.FromSeconds(10)),
+        };
 
         var first = runner.RunAsync(device.IpAddress, Blink(1));
         await finalArrived.Task.WaitAsync(TimeSpan.FromSeconds(5));
         var second = runner.RunAsync(device.IpAddress, Blink(1));
+        replacementIn.Set();
 
         Assert.Equal(WizEffectOutcome.Cancelled, await first.WaitAsync(TimeSpan.FromSeconds(10)));
         Assert.Equal(WizEffectOutcome.Completed, await second.WaitAsync(TimeSpan.FromSeconds(10)));
@@ -226,6 +234,32 @@ public sealed class WizEffectRunnerTests
         Assert.Equal(WizEffectOutcome.Cancelled, first);
         Assert.NotNull(second);
         await second.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    public async Task RunAsync_ReplacedByOneThatWillNotPlay_StaysUnconfirmed()
+    {
+        using var device = new FakeWizDevice((_, _) => null);
+        WizEffectRunner? runner = null;
+        Task<WizEffectOutcome>? second = null;
+        using var cancel = new CancellationTokenSource();
+        runner = new WizEffectRunner(device.CreateClient(), clock)
+        {
+            FinalStateTimeout = TimeSpan.FromMilliseconds(100),
+
+            // The newer effect takes its place in the queue, then is cancelled before its turn.
+            RunPlayed = () =>
+            {
+                second ??= runner?.RunAsync(device.IpAddress, Blink(1), cancel.Token);
+                cancel.Cancel();
+            },
+        };
+
+        var first = await runner.RunAsync(device.IpAddress, Blink(1)).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(WizEffectOutcome.FinalStateNotConfirmed, first);
+        Assert.NotNull(second);
+        Assert.Equal(WizEffectOutcome.Cancelled, await second.WaitAsync(TimeSpan.FromSeconds(10)));
     }
 
     [Fact]

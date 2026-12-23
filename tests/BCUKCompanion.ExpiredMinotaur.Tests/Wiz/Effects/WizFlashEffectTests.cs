@@ -31,6 +31,14 @@ public sealed class WizFlashEffectTests
     }
 
     [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(3.4)]
+    [InlineData(double.NaN)]
+    public void Create_AtARateOutOfRange_Throws(double rate) =>
+        Assert.Throws<ArgumentOutOfRangeException>(() => WizFlashEffect.Create(rate, TimeSpan.FromSeconds(1), Lit, Dark));
+
+    [Theory]
     [InlineData(0.1, 60)]
     [InlineData(1, 0.15)]
     [InlineData(2.5, 40)]
@@ -42,6 +50,8 @@ public sealed class WizFlashEffectTests
     {
         var effect = WizFlashEffect.Create(WizFlashEffect.MaxRate, TimeSpan.FromSeconds(30), Lit, Dark);
 
+        Assert.Equal(198, effect.Frames.Count);
+        Assert.All(effect.Frames.Select((frame, i) => (frame.Frame, i)), f => Assert.Equal(f.i % 2 == 0 ? Lit : Dark, f.Frame));
         Assert.All(Times(effect).Zip(Times(effect).Skip(1)), pair => Assert.True(pair.Second - pair.First >= 150));
         Assert.Empty(effect.Validate());
     }

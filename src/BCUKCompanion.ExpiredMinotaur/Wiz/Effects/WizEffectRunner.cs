@@ -196,7 +196,7 @@ public sealed class WizEffectRunner
     /// <param name="run">The run that's over.</param>
     /// <returns>
     /// A task completing, once any cancellation of the run is done with its token source, with whether a newer run
-    /// had replaced it.
+    /// is waiting to take over the device.
     /// </returns>
     private async Task<bool> FinishAsync(string address, Run run)
     {
@@ -204,11 +204,14 @@ public sealed class WizEffectRunner
         lock (gate)
         {
             // Checked and removed in one step, so a newer run can't slip in between.
-            replaced = latest.GetValueOrDefault(address) != run;
-            if (!replaced)
+            var newest = latest.GetValueOrDefault(address);
+            if (newest == run)
             {
                 latest.Remove(address);
             }
+
+            // One already cancelled will send nothing, so it doesn't take the device over.
+            replaced = newest is not null && newest != run && !newest.Stop.IsCancellationRequested;
         }
 
         await run.Stopping.ConfigureAwait(false);
