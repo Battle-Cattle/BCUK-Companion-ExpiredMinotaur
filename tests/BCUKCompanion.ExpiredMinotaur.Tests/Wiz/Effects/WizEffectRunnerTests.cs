@@ -162,6 +162,70 @@ public sealed class WizEffectRunnerTests
     }
 
     [Fact]
+    public async Task RunAsync_TreatsTwoSpellingsOfAnAddressAsOneDevice()
+    {
+        using var device = new FakeWizDevice((_, _) => Success);
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        clock.Fires = wait =>
+        {
+            if (wait > 1)
+            {
+                return true;
+            }
+
+            waiting.SetResult();
+            return false;
+        };
+        var runner = Runner(device);
+
+        var first = runner.RunAsync("127.0.0.1", Blink());
+        await waiting.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await runner.RunAsync("127.1", Blink(2)).WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(WizEffectOutcome.Cancelled, await first.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
+    public async Task RunAsync_CancelledWhileSendingTheFinalState_ReportsCancelled()
+    {
+        using var cancel = new CancellationTokenSource();
+        using var device = new FakeWizDevice((request, _) =>
+        {
+            if (request == Final)
+            {
+                cancel.Cancel();
+            }
+
+            return Success;
+        });
+
+        var outcome = await Runner(device).RunAsync(device.IpAddress, Blink(), cancel.Token);
+
+        Assert.Equal(WizEffectOutcome.Cancelled, outcome);
+    }
+
+    [Fact]
+    public async Task RunAsync_PlaysTheFramesItWasGiven_ThoughTheCallerChangesItsList()
+    {
+        using var device = new FakeWizDevice((_, _) => Success);
+        var effect = Blink(2);
+        var frames = effect.Frames.ToList();
+        clock.Fires = wait =>
+        {
+            if (wait == 1)
+            {
+                frames.Add(new(Ms(200), new WizFrame(true, Dimming: 10)));
+            }
+
+            return true;
+        };
+
+        await Runner(device).RunAsync(device.IpAddress, effect with { Frames = frames });
+
+        Assert.Equal([On, Off, Final], device.Requests);
+    }
+
+    [Fact]
     public async Task RunAsync_LeavesEffectsOnOtherDevicesRunning()
     {
         using var first = new FakeWizDevice((_, _) => Success, IPAddress.Parse("127.0.0.1"));

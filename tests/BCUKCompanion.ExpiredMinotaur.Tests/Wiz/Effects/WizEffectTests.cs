@@ -30,6 +30,17 @@ public sealed class WizEffectTests
     }
 
     [Fact]
+    public void Validate_RejectsAnExtremeFrameTimeWithoutOverflowing()
+    {
+        var effect = Effect(1000, 1) with
+        {
+            Frames = [new(TimeSpan.FromMilliseconds(1), new WizFrame(true)), new(TimeSpan.MinValue, new WizFrame(true))],
+        };
+
+        Assert.NotEmpty(effect.Validate());
+    }
+
+    [Fact]
     public void Validate_CapsTheNumberOfFrames()
     {
         var atMs = Enumerable.Range(0, WizEffect.MaxFrames + 1).Select(i => i * 150).ToArray();

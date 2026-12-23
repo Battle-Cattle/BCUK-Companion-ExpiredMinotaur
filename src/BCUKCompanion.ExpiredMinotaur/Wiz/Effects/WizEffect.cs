@@ -42,11 +42,17 @@ public sealed record WizEffect(IReadOnlyList<WizTimedFrame> Frames, TimeSpan Dur
         return errors;
     }
 
-    /// <summary>Whether no frame is due before the start, and each is shown for at least <see cref="MinFrameTime"/>.</summary>
+    /// <summary>Whether every frame is due within the effect, and each is shown for at least <see cref="MinFrameTime"/>.</summary>
     /// <returns>True if every frame is spaced widely enough.</returns>
     private bool FramesAreSpaced()
     {
+        // Checked first: the subtraction below would overflow on an extreme time.
+        if (Frames.Any(f => f.At < TimeSpan.Zero || f.At > Duration))
+        {
+            return false;
+        }
+
         var ends = Frames.Skip(1).Select(f => f.At).Append(Duration);
-        return Frames[0].At >= TimeSpan.Zero && Frames.Zip(ends).All(pair => pair.Second - pair.First.At >= MinFrameTime);
+        return Frames.Zip(ends).All(pair => pair.Second - pair.First.At >= MinFrameTime);
     }
 }

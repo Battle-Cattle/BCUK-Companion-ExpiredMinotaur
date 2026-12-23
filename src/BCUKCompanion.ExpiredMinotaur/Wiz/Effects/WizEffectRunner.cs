@@ -1,3 +1,5 @@
+using System.Net;
+
 namespace BCUKCompanion.ExpiredMinotaur.Wiz.Effects;
 
 /// <summary>How an effect ended.</summary>
@@ -17,6 +19,9 @@ public enum WizEffectOutcome
 /// Plays effects on WiZ devices, one at a time per address: starting one cancels the one already running
 /// there, and waits for its final state to be sent before sending anything.
 /// </summary>
+/// <remarks>
+/// UDP doesn't keep order, so a frame delayed on the network could still arrive after the confirmed final state.
+/// </remarks>
 public sealed class WizEffectRunner
 {
     /// <summary>How long the final state is resent for, whether or not the effect was cancelled.</summary>
@@ -55,6 +60,8 @@ public sealed class WizEffectRunner
     public async Task<WizEffectOutcome> RunAsync(
         string ipAddress, WizEffect effect, CancellationToken cancellationToken = default)
     {
+        // A copy, so a caller that changes its list can't change what was checked.
+        effect = effect with { Frames = [.. effect.Frames] };
         var errors = effect.Validate();
         if (errors.Count > 0)
         {
@@ -68,7 +75,8 @@ public sealed class WizEffectRunner
 
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var run = new Run(stop);
-        var previous = Replace(ipAddress, run);
+        var key = Key(ipAddress);
+        var previous = Replace(key, run);
         try
         {
             if (previous is not null)
@@ -82,20 +90,26 @@ public sealed class WizEffectRunner
         }
         finally
         {
-            await FinishAsync(ipAddress, run).ConfigureAwait(false);
+            await FinishAsync(key, run).ConfigureAwait(false);
         }
     }
 
+    /// <summary>One name for an address however it's written, so both spellings share a device's turn.</summary>
+    /// <param name="ipAddress">The device's IP address, as text.</param>
+    /// <returns>The address in its usual form, or the text itself if it isn't an address.</returns>
+    private static string Key(string ipAddress) =>
+        IPAddress.TryParse(ipAddress, out var address) ? address.ToString() : ipAddress;
+
     /// <summary>Makes a run the newest for an address and cancels the one it replaces.</summary>
-    /// <param name="ipAddress">The device's IP address.</param>
+    /// <param name="key">The device's address from <see cref="Key"/>.</param>
     /// <param name="run">The new run.</param>
     /// <returns>The run it replaces, or null if the address was idle.</returns>
-    private Run? Replace(string ipAddress, Run run)
+    private Run? Replace(string key, Run run)
     {
         lock (gate)
         {
-            latest.TryGetValue(ipAddress, out var previous);
-            latest[ipAddress] = run;
+            latest.TryGetValue(key, out var previous);
+            latest[key] = run;
             if (previous is not null)
             {
                 // Its callbacks run elsewhere, not under this lock.
@@ -107,16 +121,16 @@ public sealed class WizEffectRunner
     }
 
     /// <summary>Forgets a run and lets the one that replaced it start.</summary>
-    /// <param name="ipAddress">The device's IP address.</param>
+    /// <param name="key">The device's address from <see cref="Key"/>.</param>
     /// <param name="run">The run that's over.</param>
     /// <returns>A task completing once any cancellation of the run is done with its token source.</returns>
-    private async Task FinishAsync(string ipAddress, Run run)
+    private async Task FinishAsync(string key, Run run)
     {
         lock (gate)
         {
-            if (latest.GetValueOrDefault(ipAddress) == run)
+            if (latest.GetValueOrDefault(key) == run)
             {
-                latest.Remove(ipAddress);
+                latest.Remove(key);
             }
         }
 
@@ -131,7 +145,6 @@ public sealed class WizEffectRunner
     /// <returns>A task completing with how the effect ended.</returns>
     private async Task<WizEffectOutcome> PlayAsync(string ipAddress, WizEffect effect, CancellationToken cancellationToken)
     {
-        var cancelled = false;
         var confirmed = false;
         try
         {
@@ -139,7 +152,7 @@ public sealed class WizEffectRunner
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            cancelled = true;
+            // Reported below, once the final state has been sent.
         }
         finally
         {
@@ -152,7 +165,8 @@ public sealed class WizEffectRunner
             return WizEffectOutcome.FinalStateNotConfirmed;
         }
 
-        return cancelled ? WizEffectOutcome.Cancelled : WizEffectOutcome.Completed;
+        // Also true when the cancellation arrived while the final state was being sent.
+        return cancellationToken.IsCancellationRequested ? WizEffectOutcome.Cancelled : WizEffectOutcome.Completed;
     }
 
     /// <summary>Sends each frame when it's due, dropping overdue ones, and waits out the effect's duration.</summary>
