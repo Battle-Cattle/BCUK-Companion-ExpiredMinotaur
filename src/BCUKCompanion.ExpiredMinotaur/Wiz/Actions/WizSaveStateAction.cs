@@ -15,6 +15,11 @@ public sealed class WizSaveStateAction : WizStateSlotAction
     /// <inheritdoc/>
     protected override string Verb => "SaveState";
 
+    /// <summary>Empties the slot first, so a save that fails can't leave an older state to be restored.</summary>
+    /// <param name="client">The client that keeps the state.</param>
+    /// <param name="device">The device to save.</param>
+    protected override void OnExecuting(WizClient client, WizDevice device) => client.SavedStates.Forget(device.Id, Slot);
+
     /// <summary>
     /// Reads the state and keeps it. A device that doesn't answer, or doesn't say whether it's on, leaves the slot
     /// empty.
@@ -25,7 +30,6 @@ public sealed class WizSaveStateAction : WizStateSlotAction
     /// <returns>Whether a state was saved.</returns>
     protected override async Task<bool> SendAsync(WizClient client, WizDevice device, CancellationToken cancellationToken)
     {
-        client.SavedStates.Forget(device.Id, Slot);
         var status = await client.GetPilotAsync(device.IpAddress, cancellationToken: cancellationToken).ConfigureAwait(false);
         if (status?.State is null)
         {

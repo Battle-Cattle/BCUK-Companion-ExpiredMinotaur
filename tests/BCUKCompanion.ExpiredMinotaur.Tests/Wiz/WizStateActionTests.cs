@@ -79,13 +79,13 @@ public sealed class WizStateActionTests
     [InlineData(null)]
     public async Task ASaveThatFails_LeavesNothingToRestore(string? unreadable)
     {
-        var pilot = """{"state":true}""";
+        string? pilot = """{"state":true}""";
         using var fake = new FakeWizDevice((_, _) => pilot is null ? null : "{\"result\":" + pilot + "}");
         var (context, device) = ContextFor(fake);
         var save = new WizSaveStateAction { DeviceId = device.Id };
         Assert.True(await save.ExecuteAsync(context, CancellationToken.None));
 
-        pilot = unreadable!; // Null drops the request, like a device that is off the network.
+        pilot = unreadable; // Null drops the request, like a device that is off the network.
 
         Assert.False(await save.ExecuteAsync(context, CancellationToken.None));
         await Assert.ThrowsAsync<InvalidOperationException>(

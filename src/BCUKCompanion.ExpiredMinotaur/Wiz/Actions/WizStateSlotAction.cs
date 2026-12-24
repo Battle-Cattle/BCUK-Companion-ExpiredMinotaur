@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace BCUKCompanion.ExpiredMinotaur.Wiz.Actions;
 
 /// <summary>What saving and restoring a device's state share: the slot the state is kept in.</summary>
@@ -10,6 +12,7 @@ public abstract class WizStateSlotAction : WizDeviceActionBase
     /// The name the state is kept under, so overlapping events can each keep their own; empty for the device's
     /// default slot. Surrounding spaces are ignored.
     /// </summary>
+    [AllowNull]
     public string Slot
     {
         get => slot;

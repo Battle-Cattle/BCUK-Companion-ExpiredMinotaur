@@ -15,6 +15,12 @@ public sealed class WizRestoreStateAction : WizStateSlotAction
     /// <inheritdoc/>
     protected override string Verb => "RestoreState";
 
+    /// <summary>Fails before the device is looked for when there is nothing to restore, so the message says why.</summary>
+    /// <param name="client">The client that kept the state.</param>
+    /// <param name="device">The device to restore.</param>
+    /// <exception cref="InvalidOperationException">Nothing has been saved in the slot.</exception>
+    protected override void OnExecuting(WizClient client, WizDevice device) => SavedState(client, device);
+
     /// <summary>Sends the saved state.</summary>
     /// <param name="client">The client that kept the state and sends it.</param>
     /// <param name="device">The device to restore.</param>
@@ -23,11 +29,18 @@ public sealed class WizRestoreStateAction : WizStateSlotAction
     /// <exception cref="InvalidOperationException">Nothing has been saved in the slot.</exception>
     protected override async Task<bool> SendAsync(WizClient client, WizDevice device, CancellationToken cancellationToken)
     {
-        // Thrown, not returned: false would search the network for a device that isn't the problem.
-        var status = client.SavedStates.Find(device.Id, Slot)
-            ?? throw new InvalidOperationException($"No saved state for {device.Name}. Run Save state first.");
-
-        return await client.SetPilotAsync(device.IpAddress, WizRestorePayload.For(status), cancellationToken: cancellationToken)
+        var payload = WizRestorePayload.For(SavedState(client, device));
+        return await client.SetPilotAsync(device.IpAddress, payload, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
     }
+
+    /// <summary>The state in the slot.</summary>
+    /// <param name="client">The client that kept it.</param>
+    /// <param name="device">The device it was read from.</param>
+    /// <returns>The saved state.</returns>
+    /// <exception cref="InvalidOperationException">Nothing has been saved in the slot.</exception>
+    private WizPilotStatus SavedState(WizClient client, WizDevice device) =>
+        // Thrown, not returned: false would search the network for a device that isn't the problem.
+        client.SavedStates.Find(device.Id, Slot)
+            ?? throw new InvalidOperationException($"No saved state for {device.Name}. Run Save state first.");
 }

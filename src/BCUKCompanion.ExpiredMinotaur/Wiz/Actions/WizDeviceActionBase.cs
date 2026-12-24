@@ -75,6 +75,7 @@ public abstract class WizDeviceActionBase : IEventAction
             throw new InvalidOperationException(InvalidIpMessage(device));
         }
 
+        OnExecuting(wiz.Client, device);
         var (target, searched) = await TargetAsync(wiz, device, cancellationToken).ConfigureAwait(false);
         if (target is null)
         {
@@ -96,6 +97,16 @@ public abstract class WizDeviceActionBase : IEventAction
         return await wiz.RelocateAsync(target, cancellationToken).ConfigureAwait(false) is { } moved
             && !wiz.IsStale(moved)
             && await SendAsync(wiz.Client, moved, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Runs once as the action starts, before the device is looked for or sent anything, for work that must happen
+    /// even when it can't be found.
+    /// </summary>
+    /// <param name="client">The client the action sends with.</param>
+    /// <param name="device">The device as listed.</param>
+    protected virtual void OnExecuting(WizClient client, WizDevice device)
+    {
     }
 
     /// <summary>Where to send first: the listed address, unless it's known to be out of date.</summary>

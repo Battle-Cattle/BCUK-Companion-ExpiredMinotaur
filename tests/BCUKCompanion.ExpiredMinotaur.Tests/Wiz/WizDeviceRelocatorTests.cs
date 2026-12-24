@@ -963,4 +963,40 @@ public sealed class WizDeviceRelocatorTests : IDisposable
 
         Assert.Null(await new WizActionContext(fake.CreateClient(), [device]).RelocateAsync(device, CancellationToken.None));
     }
+
+    // A device whose listed address is known to be out of date, and which no search finds any more.
+    private async Task<(WizActionContext Context, WizClient Client, WizDevice Device)> LostDevice()
+    {
+        var device = SavedDevice("127.0.0.3");
+        answering.Add(new WizDiscoveredDevice("127.0.0.2", "ESP25_SHRGB_01", Mac));
+        var relocator = Relocator();
+        await relocator.RelocateAsync(device, CancellationToken.None);
+        store.Save(new ActionsConfig { Devices = [device] });
+        answering.Clear();
+        Assert.True(relocator.IsStale(device));
+        var client = new WizClient();
+        return (new WizActionContext(client, [device], relocator), client, device);
+    }
+
+    [Fact]
+    public async Task ASaveThatCannotFindItsDevice_DropsTheOlderState()
+    {
+        var (context, client, device) = await LostDevice();
+        client.SavedStates.Save(device.Id, "", new WizPilotStatus(true, null, null, null, null, null));
+
+        Assert.False(await new WizSaveStateAction { DeviceId = device.Id }.ExecuteAsync(context, CancellationToken.None));
+
+        Assert.Null(client.SavedStates.Find(device.Id, ""));
+    }
+
+    [Fact]
+    public async Task ARestoreWithNothingSaved_SaysSoEvenWhenItsDeviceIsLost()
+    {
+        var (context, _, device) = await LostDevice();
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => new WizRestoreStateAction { DeviceId = device.Id }.ExecuteAsync(context, CancellationToken.None));
+
+        Assert.StartsWith("No saved state for Desk.", ex.Message);
+    }
 }
