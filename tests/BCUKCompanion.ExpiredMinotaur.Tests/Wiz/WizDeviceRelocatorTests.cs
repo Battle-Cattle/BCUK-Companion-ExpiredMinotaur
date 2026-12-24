@@ -1000,4 +1000,28 @@ public sealed class WizDeviceRelocatorTests : IDisposable
 
         Assert.StartsWith("No saved state for Desk.", ex.Message);
     }
+
+    [Fact]
+    public async Task ARestoreRetriedAtANewAddress_SendsTheStateItStartedWith()
+    {
+        using var old = new FakeWizDevice((_, _) => null);
+        using var moved = new FakeWizDevice((_, _) => """{"result":{"success":true}}""", IPAddress.Parse("127.0.0.2"), old.Port);
+        var device = SavedDevice(old.IpAddress);
+        answering.Add(new WizDiscoveredDevice(moved.IpAddress, "ESP25_SHRGB_01", Mac));
+        var client = old.CreateClient();
+        void Keep(bool on) => client.SavedStates.Save(
+            device, "", client.SavedStates.Begin(device, ""), new WizPilotStatus(on, null, null, null, null, null));
+        Keep(false);
+        // Another event saves over the slot while the first send goes unanswered.
+        old.Reply = (_, _) =>
+        {
+            Keep(true);
+            return null;
+        };
+        var context = new WizActionContext(client, [device], Relocator());
+
+        Assert.True(await new WizRestoreStateAction { DeviceId = device.Id }.ExecuteAsync(context, CancellationToken.None));
+
+        Assert.Contains("\"state\":false", moved.Requests.Single());
+    }
 }

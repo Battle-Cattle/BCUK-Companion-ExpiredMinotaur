@@ -153,6 +153,17 @@ public sealed class WizStateActionTests
     }
 
     [Fact]
+    public void LearningTheMacAddress_KeepsTheState()
+    {
+        var store = new WizStateStore();
+        var device = new WizDevice(Guid.NewGuid(), "Desk", "192.168.1.20", WizDeviceType.Light, true, true, true);
+        var status = new WizPilotStatus(true, null, null, null, null, null);
+        store.Save(device, "", store.Begin(device, ""), status);
+
+        Assert.Equal(status, store.Find(device with { MacAddress = "a1b2c3d4e5f6" }, ""));
+    }
+
+    [Fact]
     public void Actions_DescribeTheirSlot_AndSurviveANullOne()
     {
         var plug = new WizDevice(Guid.NewGuid(), "Fan", "192.168.1.22", WizDeviceType.Plug, false, false, false);
