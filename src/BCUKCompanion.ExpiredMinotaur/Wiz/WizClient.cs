@@ -24,7 +24,13 @@ public sealed record WizDiscoveredDevice(string IpAddress, string ModuleName, st
 /// <param name="G">Green component of the colour.</param>
 /// <param name="B">Blue component of the colour.</param>
 /// <param name="Temp">Colour temperature, in kelvin.</param>
-public sealed record WizPilotStatus(bool? State, int? Dimming, byte? R, byte? G, byte? B, int? Temp);
+/// <param name="SceneId">The built-in scene playing; 0 or null when none is.</param>
+/// <param name="Speed">The scene's animation speed.</param>
+/// <param name="C">Level of the cold white channel.</param>
+/// <param name="W">Level of the warm white channel.</param>
+public sealed record WizPilotStatus(
+    bool? State, int? Dimming, byte? R, byte? G, byte? B, int? Temp,
+    int? SceneId = null, int? Speed = null, byte? C = null, byte? W = null);
 
 /// <summary>
 /// Talks to WiZ lights and plugs over their LAN protocol: JSON commands in UDP datagrams to port
@@ -34,6 +40,9 @@ public sealed class WizClient
 {
     /// <summary>The UDP port every WiZ device listens on.</summary>
     private const int WizPort = 38899;
+
+    /// <summary>The device states saved for restoring; they last as long as this client.</summary>
+    internal WizStateStore SavedStates { get; } = new();
 
     /// <summary>Plays effects through this client; created on first use.</summary>
     private WizEffectRunner? effects;
@@ -205,13 +214,35 @@ public sealed class WizClient
             byte? b = result.TryGetProperty("b", out var bEl) ? bEl.GetByte() : null;
             int? temp = result.TryGetProperty("temp", out var tempEl) ? tempEl.GetInt32() : null;
 
-            return new WizPilotStatus(state, dimming, r, g, b, temp);
+            return new WizPilotStatus(
+                state, dimming, r, g, b, temp,
+                ReadOptional(result, "sceneId"), ReadOptional(result, "speed"),
+                ReadLevel(result, "c"), ReadLevel(result, "w"));
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
         {
             return null;
         }
     }
+
+    /// <summary>
+    /// Reads a number only restoring needs. An unexpected value is left out rather than failing the whole reply,
+    /// which other actions read for the on/off state.
+    /// </summary>
+    /// <param name="result">The reply's <c>result</c>.</param>
+    /// <param name="name">The property to read.</param>
+    /// <returns>The number, or null when it's missing or not a whole number.</returns>
+    private static int? ReadOptional(JsonElement result, string name) =>
+        result.TryGetProperty(name, out var element) && element.ValueKind == JsonValueKind.Number && element.TryGetInt32(out var value)
+            ? value
+            : null;
+
+    /// <summary>Reads a white channel's level with <see cref="ReadOptional"/>.</summary>
+    /// <param name="result">The reply's <c>result</c>.</param>
+    /// <param name="name">The property to read.</param>
+    /// <returns>The level, or null when it's missing or not 0–255.</returns>
+    private static byte? ReadLevel(JsonElement result, string name) =>
+        ReadOptional(result, name) is int level and >= byte.MinValue and <= byte.MaxValue ? (byte)level : null;
 
     /// <summary>
     /// Broadcasts <c>getSystemConfig</c> to every target network, resending it during the window, and

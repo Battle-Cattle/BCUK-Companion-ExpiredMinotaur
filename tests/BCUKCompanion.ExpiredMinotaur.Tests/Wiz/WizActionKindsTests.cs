@@ -6,6 +6,8 @@ namespace BCUKCompanion.ExpiredMinotaur.Tests.Wiz;
 
 public sealed class WizActionKindsTests
 {
+    private static readonly string[] State = [WizSaveStateAction.ActionKind, WizRestoreStateAction.ActionKind];
+
     private static readonly string[] OnOff = [WizTurnOnAction.ActionKind, WizTurnOffAction.ActionKind, WizToggleAction.ActionKind];
 
     private static WizDevice Light(bool color = false, bool temperature = false, bool dimming = false) =>
@@ -22,13 +24,13 @@ public sealed class WizActionKindsTests
     {
         var plug = new WizDevice(Guid.NewGuid(), "Fan", "192.168.1.31", WizDeviceType.Plug, true, true, true);
 
-        Assert.Equal([.. OnOff, WizFlashAction.ActionKind], WizActionKinds.For(plug));
+        Assert.Equal([.. OnOff, WizFlashAction.ActionKind, .. State], WizActionKinds.For(plug));
     }
 
     [Fact]
     public void LightWithNoCapabilities_OffersOnOffAndFlash()
     {
-        Assert.Equal([.. OnOff, WizFlashAction.ActionKind], WizActionKinds.For(Light()));
+        Assert.Equal([.. OnOff, WizFlashAction.ActionKind, .. State], WizActionKinds.For(Light()));
     }
 
     [Theory]
@@ -37,7 +39,7 @@ public sealed class WizActionKindsTests
     [InlineData(false, false, true, WizSetBrightnessAction.ActionKind)]
     public void LightWithOneCapability_OffersOnOffThatSettingAndFlash(bool color, bool temperature, bool dimming, string kind)
     {
-        Assert.Equal([.. OnOff, kind, WizFlashAction.ActionKind], WizActionKinds.For(Light(color, temperature, dimming)));
+        Assert.Equal([.. OnOff, kind, WizFlashAction.ActionKind, .. State], WizActionKinds.For(Light(color, temperature, dimming)));
     }
 
     [Fact]

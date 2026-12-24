@@ -95,7 +95,7 @@ public sealed class WizActionEditorTests
             kindCombo.SelectedIndex = 1; // TurnOff
             deviceCombo.SelectedItem = Plug;
 
-            Assert.Equal(["TurnOn", "TurnOff", "Toggle", "Flash"], kindCombo.Items.Cast<object>().Select(o => o.ToString()));
+            Assert.Equal(["TurnOn", "TurnOff", "Toggle", "Flash", "SaveState", "RestoreState"], kindCombo.Items.Cast<object>().Select(o => o.ToString()));
             Assert.Equal("TurnOff", kindCombo.SelectedItem?.ToString());
         });
     }
@@ -222,6 +222,29 @@ public sealed class WizActionEditorTests
 
             Assert.Null(editor.TryBuild(out var error));
             Assert.Equal("Choose what the flash leaves the device showing.", error);
+        });
+    }
+
+    [SkippableFact]
+    public void SaveAndRestore_KeepTheirSlotName()
+    {
+        WindowsOnly.Skip();
+        WpfTest.Run(() =>
+        {
+            foreach (WizStateSlotAction action in new WizStateSlotAction[]
+            {
+                new WizSaveStateAction { DeviceId = Plug.Id, Slot = "raid" },
+                new WizRestoreStateAction { DeviceId = Plug.Id, Slot = "raid" },
+            })
+            {
+                var editor = new WizActionEditor([Plug]);
+                editor.Load(action);
+
+                var built = Assert.IsAssignableFrom<WizStateSlotAction>(editor.TryBuild(out _));
+
+                Assert.Equal(action.Kind, built.Kind);
+                Assert.Equal("raid", built.Slot);
+            }
         });
     }
 

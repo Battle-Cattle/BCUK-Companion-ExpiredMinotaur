@@ -65,6 +65,8 @@ internal static class Program
         registry.Register<WizSetColorAction>(WizSetColorAction.ActionKind);
         registry.Register<WizSetColorTemperatureAction>(WizSetColorTemperatureAction.ActionKind);
         registry.Register<WizFlashAction>(WizFlashAction.ActionKind);
+        registry.Register<WizSaveStateAction>(WizSaveStateAction.ActionKind);
+        registry.Register<WizRestoreStateAction>(WizRestoreStateAction.ActionKind);
         registry.Register<TreadmillNudgeSpeedAction>(TreadmillNudgeSpeedAction.ActionKind);
         return registry;
     }

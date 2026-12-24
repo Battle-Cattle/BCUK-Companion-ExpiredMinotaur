@@ -70,6 +70,7 @@ public abstract class WizDeviceActionBase : IEventAction
             ?? throw new InvalidOperationException("Wiz action context not available.");
         var device = wiz.ResolveDevice(DeviceId)
             ?? throw new InvalidOperationException("Device not found.");
+        var send = Prepare(wiz.Client, device);
         if (!WizAddress.IsValid(device.IpAddress))
         {
             throw new InvalidOperationException(InvalidIpMessage(device));
@@ -81,7 +82,7 @@ public abstract class WizDeviceActionBase : IEventAction
             return false;
         }
 
-        if (await SendAsync(wiz.Client, target, cancellationToken).ConfigureAwait(false))
+        if (await send(wiz.Client, target, cancellationToken).ConfigureAwait(false))
         {
             return true;
         }
@@ -95,8 +96,18 @@ public abstract class WizDeviceActionBase : IEventAction
         // No answer: its DHCP lease may have moved it. Look it up by MAC address and try once more there.
         return await wiz.RelocateAsync(target, cancellationToken).ConfigureAwait(false) is { } moved
             && !wiz.IsStale(moved)
-            && await SendAsync(wiz.Client, moved, cancellationToken).ConfigureAwait(false);
+            && await send(wiz.Client, moved, cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// Runs once as the action starts, before the device is checked, looked for or sent anything, for work that must
+    /// happen even when that fails.
+    /// </summary>
+    /// <param name="client">The client the action sends with.</param>
+    /// <param name="device">The device as listed.</param>
+    /// <returns>What this run sends with: <see cref="SendAsync"/>, unless the run has state of its own to carry.</returns>
+    protected virtual Func<WizClient, WizDevice, CancellationToken, Task<bool>> Prepare(WizClient client, WizDevice device) =>
+        SendAsync;
 
     /// <summary>Where to send first: the listed address, unless it's known to be out of date.</summary>
     /// <param name="wiz">The Wiz context.</param>

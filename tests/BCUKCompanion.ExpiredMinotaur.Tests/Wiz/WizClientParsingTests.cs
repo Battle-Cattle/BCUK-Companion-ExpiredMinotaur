@@ -28,6 +28,26 @@ public sealed class WizClientParsingTests
     }
 
     [Fact]
+    public void ParsePilotStatus_ReadsSceneAndWhiteChannels()
+    {
+        var status = WizClient.ParsePilotStatus("""{"result":{"sceneId":4,"speed":120,"c":10,"w":20}}""");
+
+        Assert.Equal(new WizPilotStatus(null, null, null, null, null, null, 4, 120, 10, 20), status);
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("\"4\"")]
+    [InlineData("1.5")]
+    public void ParsePilotStatus_OddRestoreOnlyFields_KeepTheRestOfTheReply(string odd)
+    {
+        var status = WizClient.ParsePilotStatus(
+            "{\"result\":{\"state\":true,\"sceneId\":" + odd + ",\"speed\":" + odd + ",\"c\":" + odd + ",\"w\":999}}");
+
+        Assert.Equal(new WizPilotStatus(true, null, null, null, null, null), status);
+    }
+
+    [Fact]
     public void ParsePilotStatus_PlugWithoutStateField_LeavesStateUnknown()
     {
         var status = WizClient.ParsePilotStatus("""{"method":"getPilot","result":{"mac":"a8bb50000001"}}""");
