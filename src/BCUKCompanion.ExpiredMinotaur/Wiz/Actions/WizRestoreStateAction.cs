@@ -19,7 +19,12 @@ public sealed class WizRestoreStateAction : WizStateSlotAction
     /// <param name="client">The client that kept the state.</param>
     /// <param name="device">The device to restore.</param>
     /// <exception cref="InvalidOperationException">Nothing has been saved in the slot.</exception>
-    protected override void OnExecuting(WizClient client, WizDevice device) => SavedState(client, device);
+    /// <returns>The usual send.</returns>
+    protected override Func<WizClient, WizDevice, CancellationToken, Task<bool>> Prepare(WizClient client, WizDevice device)
+    {
+        SavedState(client, device);
+        return base.Prepare(client, device);
+    }
 
     /// <summary>Sends the saved state.</summary>
     /// <param name="client">The client that kept the state and sends it.</param>
@@ -41,6 +46,6 @@ public sealed class WizRestoreStateAction : WizStateSlotAction
     /// <exception cref="InvalidOperationException">Nothing has been saved in the slot.</exception>
     private WizPilotStatus SavedState(WizClient client, WizDevice device) =>
         // Thrown, not returned: false would search the network for a device that isn't the problem.
-        client.SavedStates.Find(device.Id, Slot)
+        client.SavedStates.Find(device, Slot)
             ?? throw new InvalidOperationException($"No saved state for {device.Name}. Run Save state first.");
 }

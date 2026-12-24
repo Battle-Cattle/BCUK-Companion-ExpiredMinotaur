@@ -982,11 +982,12 @@ public sealed class WizDeviceRelocatorTests : IDisposable
     public async Task ASaveThatCannotFindItsDevice_DropsTheOlderState()
     {
         var (context, client, device) = await LostDevice();
-        client.SavedStates.Save(device.Id, "", new WizPilotStatus(true, null, null, null, null, null));
+        var ticket = client.SavedStates.Begin(device, "");
+        client.SavedStates.Save(device, "", ticket, new WizPilotStatus(true, null, null, null, null, null));
 
         Assert.False(await new WizSaveStateAction { DeviceId = device.Id }.ExecuteAsync(context, CancellationToken.None));
 
-        Assert.Null(client.SavedStates.Find(device.Id, ""));
+        Assert.Null(client.SavedStates.Find(device, ""));
     }
 
     [Fact]

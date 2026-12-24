@@ -93,6 +93,64 @@ public sealed class WizStateActionTests
     }
 
     [Fact]
+    public async Task ASaveOnAnInvalidAddress_DropsTheOlderState()
+    {
+        using var fake = Device(() => """{"state":true}""");
+        var (_, listed) = ContextFor(fake);
+        var device = listed with { MacAddress = "a1b2c3d4e5f6" }; // Keeps the slot the same as the address changes.
+        var client = fake.CreateClient();
+        var good = new WizActionContext(client, [device]);
+        var bad = new WizActionContext(client, [device with { IpAddress = "nonsense" }]);
+        var save = new WizSaveStateAction { DeviceId = device.Id };
+        Assert.True(await save.ExecuteAsync(good, CancellationToken.None));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => save.ExecuteAsync(bad, CancellationToken.None));
+
+        Assert.Null(client.SavedStates.Find(device, ""));
+    }
+
+    [Fact]
+    public void AnOlderSaveThatFinishesLate_IsNotKept()
+    {
+        var store = new WizStateStore();
+        var device = new WizDevice(Guid.NewGuid(), "Desk", "192.168.1.20", WizDeviceType.Light, true, true, true);
+        var older = store.Begin(device, "");
+        store.Begin(device, ""); // A newer save that never reads a state.
+
+        store.Save(device, "", older, new WizPilotStatus(true, null, null, null, null, null));
+
+        Assert.Null(store.Find(device, ""));
+    }
+
+    [Fact]
+    public async Task AStateReadFromAnotherAddress_IsNotRestoredToTheSavedOne()
+    {
+        using var fake = Device(() => """{"state":true}""");
+        var (_, device) = ContextFor(fake);
+        var client = fake.CreateClient();
+        var draft = new WizActionContext(client, [device]);
+        Assert.True(await new WizSaveStateAction { DeviceId = device.Id }.ExecuteAsync(draft, CancellationToken.None));
+        var saved = new WizActionContext(client, [device with { IpAddress = "192.0.2.1" }]);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => new WizRestoreStateAction { DeviceId = device.Id }.ExecuteAsync(saved, CancellationToken.None));
+    }
+
+    [Fact]
+    public void AStateFollowsItsBulbToANewAddress()
+    {
+        var store = new WizStateStore();
+        var device = new WizDevice(Guid.NewGuid(), "Desk", "192.168.1.20", WizDeviceType.Light, true, true, true)
+        {
+            MacAddress = "a1b2c3d4e5f6",
+        };
+        var status = new WizPilotStatus(true, null, null, null, null, null);
+        store.Save(device, "", store.Begin(device, ""), status);
+
+        Assert.Equal(status, store.Find(device with { IpAddress = "192.168.1.99" }, ""));
+    }
+
+    [Fact]
     public void Actions_DescribeTheirSlot_AndSurviveANullOne()
     {
         var plug = new WizDevice(Guid.NewGuid(), "Fan", "192.168.1.22", WizDeviceType.Plug, false, false, false);
