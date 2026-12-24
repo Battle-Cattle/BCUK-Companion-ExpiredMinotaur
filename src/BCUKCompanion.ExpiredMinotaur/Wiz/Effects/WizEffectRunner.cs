@@ -200,8 +200,43 @@ public sealed class WizEffectRunner
             return WizEffectOutcome.Cancelled;
         }
 
+        if (await FinalParamsAsync(effect, run.Stop.Token).ConfigureAwait(false) is not { } final)
+        {
+            return WizEffectOutcome.Cancelled;
+        }
+
         run.Plays.TrySetResult(true);
-        return await PlayAsync(address, effect, run.Stop.Token).ConfigureAwait(false);
+        return await PlayAsync(address, effect, final, run.Stop.Token).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// What an effect ends with. It's read within the run's turn, so an effect this one replaced has already put the
+    /// device back.
+    /// </summary>
+    /// <param name="effect">The effect about to play.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <returns>
+    /// A task completing with the final <c>setPilot</c> params, or null if the run was cancelled while reading them,
+    /// before anything was sent that would need undoing.
+    /// </returns>
+    private static async Task<IReadOnlyDictionary<string, object>?> FinalParamsAsync(
+        WizEffect effect, CancellationToken cancellationToken)
+    {
+        if (effect.Capture is null)
+        {
+            return effect.Final.ToParams();
+        }
+
+        try
+        {
+            var captured = await effect.Capture(cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            return captured ?? effect.Final.ToParams();
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
     }
 
     /// <summary>Forgets a run and lets the one that replaced it start.</summary>
@@ -233,9 +268,11 @@ public sealed class WizEffectRunner
     /// <summary>Sends the frames, then the final state however they ended.</summary>
     /// <param name="ipAddress">The device's IP address.</param>
     /// <param name="effect">What to play.</param>
+    /// <param name="final">The <c>setPilot</c> params to end with.</param>
     /// <param name="cancellationToken">Stops the frames early.</param>
     /// <returns>A task completing with how the effect ended.</returns>
-    private async Task<WizEffectOutcome> PlayAsync(string ipAddress, WizEffect effect, CancellationToken cancellationToken)
+    private async Task<WizEffectOutcome> PlayAsync(
+        string ipAddress, WizEffect effect, IReadOnlyDictionary<string, object> final, CancellationToken cancellationToken)
     {
         var confirmed = false;
         try
@@ -249,7 +286,7 @@ public sealed class WizEffectRunner
         finally
         {
             confirmed = await client.SetPilotAsync(
-                ipAddress, effect.Final.ToParams(), FinalStateTimeout, CancellationToken.None).ConfigureAwait(false);
+                ipAddress, final, FinalStateTimeout, CancellationToken.None).ConfigureAwait(false);
         }
 
         if (!confirmed)

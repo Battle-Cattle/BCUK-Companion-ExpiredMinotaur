@@ -43,7 +43,10 @@ internal sealed class WizFlashPanel
     private static readonly Choice<WizFlashLight> ColorChoice = new(WizFlashLight.Color, "Color");
     private static readonly Choice<WizFlashLight> WhiteChoice = new(WizFlashLight.White, "White");
 
-    private static readonly Choice<WizFlashEnd>[] Ends = [new(WizFlashEnd.Off, "Turn off"), new(WizFlashEnd.FlashColor, "Stay lit")];
+    private static readonly Choice<WizFlashEnd>[] Ends =
+    [
+        new(WizFlashEnd.RestorePrevious, "Restore previous state"), new(WizFlashEnd.Off, "Turn off"), new(WizFlashEnd.FlashColor, "Stay lit"),
+    ];
 
     private readonly ComboBox lightCombo = new() { Margin = new Thickness(0, 0, 0, 8) };
     private readonly ComboBox endCombo = new() { ItemsSource = Ends, SelectedIndex = 0 };

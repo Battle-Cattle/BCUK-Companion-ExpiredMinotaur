@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using BCUKCompanion.ExpiredMinotaur.Wiz;
 using BCUKCompanion.ExpiredMinotaur.Tests.Wiz.Effects;
 using BCUKCompanion.ExpiredMinotaur.Wiz.Actions;
@@ -36,7 +38,15 @@ public sealed class WizFlashActionTests
         return (ok, [.. fake.Requests]);
     }
 
-    private static WizFlashAction Short() => new() { Color = new(255, 0, 0), Rate = 3, DurationSeconds = 0.5 };
+    private static WizFlashAction Short() =>
+        new() { Color = new(255, 0, 0), Rate = 3, DurationSeconds = 0.5, End = WizFlashEnd.Off };
+
+    private const string Previous = """{"method":"setPilot","params":{"state":true,"dimming":40,"temp":2700}}""";
+
+    // A device that reports the state above until it's flashed.
+    private static FakeWizDevice Readable() => new((request, _) => request.Contains("getPilot")
+        ? """{"result":{"state":true,"sceneId":0,"temp":2700,"dimming":40}}"""
+        : Success);
 
     [Fact]
     public async Task Execute_FlashesTheColourThenTurnsOff()
@@ -59,6 +69,146 @@ public sealed class WizFlashActionTests
 
         Assert.True(ok);
         Assert.Equal(Red, requests[^1]);
+    }
+
+    [Fact]
+    public async Task Execute_ByDefault_ReadsTheStateFirstAndRestoresItAfterwards()
+    {
+        using var fake = Readable();
+        var device = Light(fake.IpAddress);
+        var action = new WizFlashAction { DeviceId = device.Id, Color = new(255, 0, 0), Rate = 3, DurationSeconds = 0.5 };
+        var client = fake.CreateClient(new SteppingTimeProvider());
+
+        Assert.True(await action.ExecuteAsync(new WizActionContext(client, [device]), CancellationToken.None));
+
+        await fake.DrainAsync();
+        var requests = fake.Requests.ToArray();
+        Assert.Contains("getPilot", requests[0]);
+        Assert.Equal([Red, Off, Red], requests.Skip(1).Take(3));
+        Assert.Equal(Previous, requests[^1]);
+    }
+
+    [Fact]
+    public async Task Execute_Cancelled_RestoresThePreviousState()
+    {
+        using var cancel = new CancellationTokenSource();
+        using var fake = Readable();
+        fake.AfterReply = _ =>
+        {
+            if (fake.Requests.Count > 1)
+            {
+                cancel.Cancel();
+            }
+        };
+        var device = Light(fake.IpAddress);
+        var action = new WizFlashAction { DeviceId = device.Id, DurationSeconds = 30 };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => action
+            .ExecuteAsync(new WizActionContext(fake.CreateClient(), [device]), cancel.Token)
+            .WaitAsync(TimeSpan.FromSeconds(10)));
+
+        await fake.DrainAsync();
+        Assert.Equal(Previous, fake.Requests.Last());
+    }
+
+    [Fact]
+    public async Task Execute_CancelledWhileReadingTheState_SendsNothing()
+    {
+        using var cancel = new CancellationTokenSource();
+        using var fake = new FakeWizDevice((_, _) => null);
+        fake.AfterReply = _ => cancel.Cancel();
+        var device = Light(fake.IpAddress);
+        var action = new WizFlashAction { DeviceId = device.Id };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => action
+            .ExecuteAsync(new WizActionContext(fake.CreateClient(), [device]), cancel.Token)
+            .WaitAsync(TimeSpan.FromSeconds(10)));
+
+        await fake.DrainAsync();
+        Assert.All(fake.Requests, r => Assert.Contains("getPilot", r));
+    }
+
+    [Theory]
+    [InlineData("""{"result":{"dimming":10}}""")]
+    [InlineData(null)]
+    public async Task Execute_WhenTheStateCannotBeRead_TurnsOffAfterwards(string? reply)
+    {
+        using var fake = new FakeWizDevice((request, _) => request.Contains("getPilot") ? reply : Success);
+        var device = Light(fake.IpAddress);
+        var action = new WizFlashAction { DeviceId = device.Id, Rate = 3, DurationSeconds = 0.5 };
+        var client = fake.CreateClient(new SteppingTimeProvider());
+
+        Assert.True(await action.ExecuteAsync(new WizActionContext(client, [device]), CancellationToken.None));
+
+        await fake.DrainAsync();
+        Assert.Equal(Off, fake.Requests.Last());
+    }
+
+    [Fact]
+    public async Task Execute_WhenTheStateCannotBeRead_LogsWhy()
+    {
+        using var listener = new CollectingListener();
+        Trace.Listeners.Add(listener);
+        try
+        {
+            using var fake = new FakeWizDevice((request, _) => request.Contains("getPilot")
+                ? """{"result":{"dimming":10}}"""
+                : Success);
+            var device = Light(fake.IpAddress) with { Name = "Unreadable" };
+            var action = new WizFlashAction { DeviceId = device.Id, Rate = 3, DurationSeconds = 0.3 };
+            var client = fake.CreateClient(new SteppingTimeProvider());
+
+            Assert.True(await action.ExecuteAsync(new WizActionContext(client, [device]), CancellationToken.None));
+
+            Assert.Contains(listener.Lines, line => line.Contains("'Unreadable'") && line.Contains("whether it's on"));
+        }
+        finally
+        {
+            Trace.Listeners.Remove(listener);
+        }
+    }
+
+    private sealed class CollectingListener : TraceListener
+    {
+        public ConcurrentQueue<string> Lines { get; } = new();
+
+        public override void Write(string? message)
+        {
+        }
+
+        public override void WriteLine(string? message) => Lines.Enqueue(message ?? string.Empty);
+    }
+
+    [Fact]
+    public async Task Execute_ReplacingARunningFlash_RestoresTheStateFromBeforeBoth()
+    {
+        var shown = """{"state":true,"sceneId":0,"temp":2700,"dimming":40}""";
+        var flashing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Reports whatever was last set, as a real bulb does.
+        using var fake = new FakeWizDevice((request, _) =>
+        {
+            if (request.Contains("getPilot"))
+            {
+                return "{\"result\":" + shown + "}";
+            }
+
+            shown = request[request.IndexOf("\"params\":", StringComparison.Ordinal)..][9..^1];
+            flashing.TrySetResult();
+            return Success;
+        });
+        var client = fake.CreateClient();
+        var device = Light(fake.IpAddress);
+        var context = new WizActionContext(client, [device]);
+        var first = new WizFlashAction { DeviceId = device.Id, Color = new(255, 0, 0), DurationSeconds = 30 }
+            .ExecuteAsync(context, CancellationToken.None);
+        await flashing.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        var second = new WizFlashAction { DeviceId = device.Id, Rate = 3, DurationSeconds = 0.5 };
+        Assert.True(await second.ExecuteAsync(context, CancellationToken.None));
+        Assert.True(await first.WaitAsync(TimeSpan.FromSeconds(5)));
+
+        await fake.DrainAsync();
+        Assert.Equal(Previous, fake.Requests.Last());
     }
 
     [Fact]
@@ -90,7 +240,7 @@ public sealed class WizFlashActionTests
         using var fake = new FakeWizDevice((_, _) => Success);
         fake.AfterReply = _ => cancel.Cancel();
         var device = Light(fake.IpAddress);
-        var action = new WizFlashAction { DeviceId = device.Id, DurationSeconds = 30 };
+        var action = new WizFlashAction { DeviceId = device.Id, DurationSeconds = 30, End = WizFlashEnd.Off };
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => action
             .ExecuteAsync(new WizActionContext(fake.CreateClient(), [device]), cancel.Token)
@@ -108,7 +258,7 @@ public sealed class WizFlashActionTests
         fake.AfterReply = _ => started.TrySetResult();
         var client = fake.CreateClient();
         var device = Light(fake.IpAddress);
-        var action = new WizFlashAction { DeviceId = device.Id, DurationSeconds = 30 };
+        var action = new WizFlashAction { DeviceId = device.Id, DurationSeconds = 30, End = WizFlashEnd.Off };
         var running = action.ExecuteAsync(new WizActionContext(client, [device]), CancellationToken.None);
         await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -159,6 +309,9 @@ public sealed class WizFlashActionTests
         Assert.Equal(["Choose what the flash leaves the device showing."], Errors(new() { End = (WizFlashEnd)7 }, Light()));
 
     [Fact]
+    public void ANewFlash_RestoresThePreviousState() => Assert.Equal(WizFlashEnd.RestorePrevious, new WizFlashAction().End);
+
+    [Fact]
     public void Describe_NamesColourRateDurationAndEnd()
     {
         var device = Light();
@@ -168,13 +321,26 @@ public sealed class WizFlashActionTests
         Assert.Equal(
             "Desk: Flash 2700K 1/s for 5s, then on",
             With(new() { Temperature = 2700, End = WizFlashEnd.FlashColor }).Describe(context));
-        Assert.Equal("Desk: Flash 1/s for 5s, then off", With(new()).Describe(context));
+        Assert.Equal("Desk: Flash 1/s for 5s, then restore", With(new()).Describe(context));
 
         WizFlashAction With(WizFlashAction action)
         {
             action.DeviceId = device.Id;
             return action;
         }
+    }
+
+    [Theory]
+    [InlineData(WizFlashEnd.Off)]
+    [InlineData(WizFlashEnd.RestorePrevious)]
+    public void Config_KeepsTheSavedEndState(WizFlashEnd end)
+    {
+        using var temp = new TempActionsStore();
+        temp.Store.Save(new ActionsConfig { Mappings = [new("Flash", [new WizFlashAction { End = end }])] });
+
+        var loaded = Assert.IsType<WizFlashAction>(Assert.Single(Assert.Single(temp.Store.Load().Mappings).Actions));
+
+        Assert.Equal(end, loaded.End);
     }
 
     [Fact]

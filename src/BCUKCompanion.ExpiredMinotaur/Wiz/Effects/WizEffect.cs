@@ -8,7 +8,7 @@ public sealed record WizTimedFrame(TimeSpan At, WizFrame Frame);
 /// <summary>A timed sequence of frames, and the state the device is left in afterwards.</summary>
 /// <param name="Frames">The frames, in the order they're due.</param>
 /// <param name="Duration">How long the effect lasts; the final state is sent when it ends.</param>
-/// <param name="Final">The state the device is left in, also when the effect is cancelled.</param>
+/// <param name="Final">The state the device is left in, also when the effect is cancelled, unless <see cref="Capture"/> gives one.</param>
 public sealed record WizEffect(IReadOnlyList<WizTimedFrame> Frames, TimeSpan Duration, WizFrame Final)
 {
     /// <summary>The shortest time a frame may be shown; provisional until real bulbs are measured (#108).</summary>
@@ -19,6 +19,12 @@ public sealed record WizEffect(IReadOnlyList<WizTimedFrame> Frames, TimeSpan Dur
 
     /// <summary>The most frames one effect may send; provisional until real bulbs are measured (#108).</summary>
     public const int MaxFrames = 200;
+
+    /// <summary>
+    /// Reads what to leave the device showing, as the effect's turn comes and before anything is sent to it. It
+    /// gives the <c>setPilot</c> params to end with, or null to end with <see cref="Final"/>.
+    /// </summary>
+    public Func<CancellationToken, Task<IReadOnlyDictionary<string, object>?>>? Capture { get; init; }
 
     /// <summary>Checks the effect against the limits.</summary>
     /// <returns>What's wrong with it, or an empty list if it can run.</returns>

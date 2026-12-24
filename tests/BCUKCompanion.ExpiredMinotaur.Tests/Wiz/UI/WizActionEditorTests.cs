@@ -212,6 +212,24 @@ public sealed class WizActionEditorTests
     }
 
     [SkippableFact]
+    public void Flash_ForANewAction_RestoresThePreviousState()
+    {
+        WindowsOnly.Skip();
+        WpfTest.Run(() =>
+        {
+            var editor = new WizActionEditor([ColorLight]);
+            WpfTest.All<ComboBox>(editor.View).First().SelectedItem = ColorLight;
+            WpfTest.All<ComboBox>(editor.View).ElementAt(1).SelectedIndex = 6; // Flash
+
+            var built = Assert.IsType<WizFlashAction>(editor.TryBuild(out _));
+
+            Assert.Equal(WizFlashEnd.RestorePrevious, built.End);
+            Assert.Contains("Restore previous state", WpfTest.All<ComboBox>(editor.View)
+                .SelectMany(combo => combo.Items.Cast<object>()).Select(item => item.ToString()));
+        });
+    }
+
+    [SkippableFact]
     public void Flash_WithAnUnknownEnd_AsksForOne()
     {
         WindowsOnly.Skip();
