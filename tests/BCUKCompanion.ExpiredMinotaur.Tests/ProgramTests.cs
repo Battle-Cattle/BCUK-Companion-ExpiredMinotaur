@@ -32,6 +32,8 @@ public sealed class ProgramTests
                 [WizRestoreStateAction.ActionKind] = typeof(WizRestoreStateAction),
                 [TreadmillNudgeSpeedAction.ActionKind] = typeof(TreadmillNudgeSpeedAction),
                 [DelayAction.ActionKind] = typeof(DelayAction),
+                [LoopStartAction.ActionKind] = typeof(LoopStartAction),
+                [LoopEndAction.ActionKind] = typeof(LoopEndAction),
             }.OrderBy(p => p.Key),
             registry.RegisteredKinds.OrderBy(p => p.Key));
     }
