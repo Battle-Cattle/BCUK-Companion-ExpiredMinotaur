@@ -97,7 +97,7 @@ public sealed class WizStateActionTests
     {
         var plug = new WizDevice(Guid.NewGuid(), "Fan", "192.168.1.22", WizDeviceType.Plug, false, false, false);
         var context = new WizActionContext(new WizClient(), [plug]);
-        var save = new WizSaveStateAction { DeviceId = plug.Id, Slot = null! };
+        var save = new WizSaveStateAction { DeviceId = plug.Id, Slot = null };
         var restore = new WizRestoreStateAction { DeviceId = plug.Id, Slot = "raid" };
 
         Assert.Equal("Fan: SaveState", save.Describe(context));
