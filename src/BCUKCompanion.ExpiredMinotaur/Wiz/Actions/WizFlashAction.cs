@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json.Serialization;
 using BCUKCompanion.ExpiredMinotaur.Wiz.Effects;
@@ -12,6 +13,9 @@ public enum WizFlashEnd
 
     /// <summary>Left on, showing the flash colour.</summary>
     FlashColor,
+
+    /// <summary>Put back as it was before the flash, or turned off if that couldn't be read.</summary>
+    RestorePrevious,
 }
 
 /// <summary>A colour as red, green and blue components.</summary>
@@ -43,7 +47,7 @@ public sealed class WizFlashAction : WizDeviceActionBase
 
     /// <summary>What the device is left showing.</summary>
     [JsonConverter(typeof(JsonStringEnumConverter<WizFlashEnd>))]
-    public WizFlashEnd End { get; set; }
+    public WizFlashEnd End { get; set; } = WizFlashEnd.RestorePrevious;
 
     /// <inheritdoc/>
     [JsonIgnore]
@@ -61,7 +65,12 @@ public sealed class WizFlashAction : WizDeviceActionBase
             (_, { } kelvin) => $" {kelvin}K",
             _ => string.Empty,
         };
-        var end = End == WizFlashEnd.Off ? "then off" : "then on";
+        var end = End switch
+        {
+            WizFlashEnd.Off => "then off",
+            WizFlashEnd.FlashColor => "then on",
+            _ => "then restore",
+        };
         return string.Create(CultureInfo.InvariantCulture, $"Flash{colour} {Rate:0.##}/s for {DurationSeconds:0.##}s, {end}");
     }
 
@@ -83,22 +92,68 @@ public sealed class WizFlashAction : WizDeviceActionBase
         return errors;
     }
 
+    /// <summary>
+    /// Keeps what was read before the flash for the whole run, so a retry at a new address doesn't take the
+    /// flashing itself for the previous state.
+    /// </summary>
+    /// <param name="client">The client the action sends with.</param>
+    /// <param name="device">The device as listed.</param>
+    /// <returns>This run's flash.</returns>
+    protected override Func<WizClient, WizDevice, CancellationToken, Task<bool>> Prepare(WizClient client, WizDevice device)
+    {
+        IReadOnlyDictionary<string, object>? previous = null;
+        return (sender, target, cancellationToken) => FlashAsync(
+            sender,
+            target,
+            async stop => previous ??= await ReadPreviousAsync(sender, target, stop).ConfigureAwait(false),
+            cancellationToken);
+    }
+
     /// <summary>Plays the flash. Being replaced by a newer effect on the device counts as done.</summary>
     /// <param name="client">The client to play it with.</param>
     /// <param name="device">The target device.</param>
+    /// <param name="previous">Reads the state to restore, used only when <see cref="End"/> asks for that.</param>
     /// <param name="cancellationToken">Stops the flashing early.</param>
     /// <returns>A task completing with false if the device didn't confirm the state it was left in.</returns>
-    protected override async Task<bool> SendAsync(WizClient client, WizDevice device, CancellationToken cancellationToken)
+    private async Task<bool> FlashAsync(
+        WizClient client,
+        WizDevice device,
+        Func<CancellationToken, Task<IReadOnlyDictionary<string, object>?>> previous,
+        CancellationToken cancellationToken)
     {
         var lit = device.DeviceType == WizDeviceType.Plug
             ? new WizFrame(true)
             : new WizFrame(true, Color is { } c ? (c.R, c.G, c.B) : null, Temperature);
-        var final = End == WizFlashEnd.Off ? new WizFrame(false) : lit;
-        var effect = WizFlashEffect.Create(Rate, TimeSpan.FromSeconds(DurationSeconds), lit, final);
+
+        // Off is also what a restore falls back to.
+        var final = End == WizFlashEnd.FlashColor ? lit : new WizFrame(false);
+        var effect = WizFlashEffect.Create(Rate, TimeSpan.FromSeconds(DurationSeconds), lit, final) with
+        {
+            Capture = End == WizFlashEnd.RestorePrevious ? previous : null,
+        };
 
         var outcome = await client.Effects.RunAsync(device.IpAddress, effect, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         return outcome != WizEffectOutcome.FinalStateNotConfirmed;
+    }
+
+    /// <summary>Reads the device's state as <c>setPilot</c> params that recreate it.</summary>
+    /// <param name="client">The client to read with.</param>
+    /// <param name="device">The device to read.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <returns>A task completing with the params, or null if the device didn't say whether it's on.</returns>
+    private static async Task<IReadOnlyDictionary<string, object>?> ReadPreviousAsync(
+        WizClient client, WizDevice device, CancellationToken cancellationToken)
+    {
+        var status = await client.GetPilotAsync(device.IpAddress, cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (status?.State is not null)
+        {
+            return WizRestorePayload.For(status);
+        }
+
+        var why = status is null ? "it didn't reply" : "its reply didn't say whether it's on";
+        Debug.WriteLine($"Couldn't read Wiz device '{device.Name}' before flashing it, because {why}; turning it off afterwards.");
+        return null;
     }
 
     /// <summary>Checks the light can show the chosen colour or temperature.</summary>
