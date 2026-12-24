@@ -25,10 +25,6 @@ public sealed class WizSaveStateAction : WizStateSlotAction
         return (sender, target, cancellationToken) => ReadAsync(sender, target, ticket, cancellationToken);
     }
 
-    /// <inheritdoc/>
-    protected override Task<bool> SendAsync(WizClient client, WizDevice device, CancellationToken cancellationToken) =>
-        Prepare(client, device)(client, device, cancellationToken);
-
     /// <summary>
     /// Reads the state and keeps it. A device that doesn't answer, or doesn't say whether it's on, leaves the slot
     /// empty.
