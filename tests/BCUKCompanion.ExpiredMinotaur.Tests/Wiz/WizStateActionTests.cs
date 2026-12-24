@@ -92,12 +92,14 @@ public sealed class WizStateActionTests
             () => new WizRestoreStateAction { DeviceId = device.Id }.ExecuteAsync(context, CancellationToken.None));
     }
 
-    [Fact]
-    public async Task ASaveOnAnInvalidAddress_DropsTheOlderState()
+    [Theory]
+    [InlineData("a1b2c3d4e5f6")]
+    [InlineData(null)]
+    public async Task ASaveOnAnInvalidAddress_DropsTheOlderState(string? mac)
     {
         using var fake = Device(() => """{"state":true}""");
         var (_, listed) = ContextFor(fake);
-        var device = listed with { MacAddress = "a1b2c3d4e5f6" }; // Keeps the slot the same as the address changes.
+        var device = listed with { MacAddress = mac };
         var client = fake.CreateClient();
         var good = new WizActionContext(client, [device]);
         var bad = new WizActionContext(client, [device with { IpAddress = "nonsense" }]);

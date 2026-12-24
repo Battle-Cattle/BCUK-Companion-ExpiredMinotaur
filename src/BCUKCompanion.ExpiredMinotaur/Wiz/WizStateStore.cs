@@ -9,8 +9,8 @@ namespace BCUKCompanion.ExpiredMinotaur.Wiz;
 /// </summary>
 internal sealed class WizStateStore
 {
-    /// <summary>Each slot's newest save: its ticket, and the state once it has been read.</summary>
-    private readonly ConcurrentDictionary<(Guid DeviceId, string Address, string Slot), (long Ticket, WizPilotStatus? Status)> states = new();
+    /// <summary>Each slot's newest save: its ticket, the address it read from, and the state once it has been read.</summary>
+    private readonly ConcurrentDictionary<(Guid DeviceId, string Slot), (long Ticket, string Address, WizPilotStatus? Status)> states = new();
 
     /// <summary>The last ticket handed out.</summary>
     private long lastTicket;
@@ -22,7 +22,8 @@ internal sealed class WizStateStore
     public long Begin(WizDevice device, string slot)
     {
         var ticket = Interlocked.Increment(ref lastTicket);
-        states.AddOrUpdate(Key(device, slot), (ticket, null), (_, newest) => ticket > newest.Ticket ? (ticket, null) : newest);
+        (long Ticket, string Address, WizPilotStatus? Status) started = (ticket, Address(device), null);
+        states.AddOrUpdate(Key(device, slot), started, (_, newest) => ticket > newest.Ticket ? started : newest);
         return ticket;
     }
 
@@ -36,20 +37,25 @@ internal sealed class WizStateStore
         var key = Key(device, slot);
         if (states.TryGetValue(key, out var newest) && newest.Ticket == ticket)
         {
-            states.TryUpdate(key, (ticket, status), newest);
+            states.TryUpdate(key, newest with { Status = status }, newest);
         }
     }
 
     /// <summary>The state saved in a slot; it stays there, so it can be restored again.</summary>
-    /// <param name="device">The device the slot belongs to.</param>
+    /// <param name="device">The device the slot belongs to, as it is now.</param>
     /// <param name="slot">The slot's name.</param>
-    /// <returns>The state, or null when the newest save there hasn't read one.</returns>
-    public WizPilotStatus? Find(WizDevice device, string slot) => states.GetValueOrDefault(Key(device, slot)).Status;
+    /// <returns>The state, or null when the newest save there read none, or read it from another address.</returns>
+    public WizPilotStatus? Find(WizDevice device, string slot) =>
+        states.TryGetValue(Key(device, slot), out var saved) && saved.Address == Address(device) ? saved.Status : null;
 
     /// <summary>The dictionary key for a slot.</summary>
     /// <param name="device">The device the slot belongs to.</param>
     /// <param name="slot">The slot's name.</param>
-    /// <returns>The device entry, its MAC address (or IP address without one) and the slot name, upper-cased.</returns>
-    private static (Guid DeviceId, string Address, string Slot) Key(WizDevice device, string slot) =>
-        (device.Id, (device.MacAddress ?? device.IpAddress).ToUpperInvariant(), slot.ToUpperInvariant());
+    /// <returns>The device entry and the upper-cased slot name.</returns>
+    private static (Guid DeviceId, string Slot) Key(WizDevice device, string slot) => (device.Id, slot.ToUpperInvariant());
+
+    /// <summary>What tells one bulb behind a device entry from another.</summary>
+    /// <param name="device">The device.</param>
+    /// <returns>Its MAC address, or its IP address while that isn't known, upper-cased.</returns>
+    private static string Address(WizDevice device) => (device.MacAddress ?? device.IpAddress).ToUpperInvariant();
 }
