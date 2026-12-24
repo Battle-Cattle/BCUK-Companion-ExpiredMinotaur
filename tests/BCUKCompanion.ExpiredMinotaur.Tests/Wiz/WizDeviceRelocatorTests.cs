@@ -1043,4 +1043,28 @@ public sealed class WizDeviceRelocatorTests : IDisposable
         Assert.DoesNotContain(moved.Requests, r => r.Contains("getPilot"));
         Assert.Contains("\"temp\":2700", moved.Requests.Last());
     }
+
+    [Fact]
+    public async Task AFlashRetriedAfterAReadWithNoState_DoesNotReadTheFlashAsThePreviousState()
+    {
+        using var old = new FakeWizDevice((request, _) => request.Contains("getPilot")
+            ? """{"result":{"dimming":10}}"""
+            : null);
+        using var moved = new FakeWizDevice(
+            (request, _) => request.Contains("getPilot")
+                ? """{"result":{"state":true,"r":255,"g":0,"b":0}}"""
+                : """{"result":{"success":true}}""",
+            IPAddress.Parse("127.0.0.2"),
+            old.Port);
+        var device = SavedDevice(old.IpAddress);
+        answering.Add(new WizDiscoveredDevice(moved.IpAddress, "ESP25_SHRGB_01", Mac));
+        var context = new WizActionContext(old.CreateClient(), [device], Relocator());
+        var flash = new WizFlashAction { DeviceId = device.Id, Rate = 3, DurationSeconds = 0.3 };
+
+        Assert.True(await flash.ExecuteAsync(context, CancellationToken.None));
+
+        await moved.DrainAsync();
+        Assert.DoesNotContain(moved.Requests, r => r.Contains("getPilot"));
+        Assert.Contains("\"state\":false", moved.Requests.Last());
+    }
 }

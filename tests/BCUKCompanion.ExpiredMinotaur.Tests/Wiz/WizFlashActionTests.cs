@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using BCUKCompanion.ExpiredMinotaur.Wiz;
 using BCUKCompanion.ExpiredMinotaur.Tests.Wiz.Effects;
 using BCUKCompanion.ExpiredMinotaur.Wiz.Actions;
@@ -140,6 +142,41 @@ public sealed class WizFlashActionTests
 
         await fake.DrainAsync();
         Assert.Equal(Off, fake.Requests.Last());
+    }
+
+    [Fact]
+    public async Task Execute_WhenTheStateCannotBeRead_LogsWhy()
+    {
+        using var listener = new CollectingListener();
+        Trace.Listeners.Add(listener);
+        try
+        {
+            using var fake = new FakeWizDevice((request, _) => request.Contains("getPilot")
+                ? """{"result":{"dimming":10}}"""
+                : Success);
+            var device = Light(fake.IpAddress) with { Name = "Unreadable" };
+            var action = new WizFlashAction { DeviceId = device.Id, Rate = 3, DurationSeconds = 0.3 };
+            var client = fake.CreateClient(new SteppingTimeProvider());
+
+            Assert.True(await action.ExecuteAsync(new WizActionContext(client, [device]), CancellationToken.None));
+
+            Assert.Contains(listener.Lines, line => line.Contains("'Unreadable'") && line.Contains("whether it's on"));
+        }
+        finally
+        {
+            Trace.Listeners.Remove(listener);
+        }
+    }
+
+    private sealed class CollectingListener : TraceListener
+    {
+        public ConcurrentQueue<string> Lines { get; } = new();
+
+        public override void Write(string? message)
+        {
+        }
+
+        public override void WriteLine(string? message) => Lines.Enqueue(message ?? string.Empty);
     }
 
     [Fact]

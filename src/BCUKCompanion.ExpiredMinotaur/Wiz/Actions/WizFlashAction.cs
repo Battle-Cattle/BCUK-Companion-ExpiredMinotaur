@@ -93,19 +93,28 @@ public sealed class WizFlashAction : WizDeviceActionBase
     }
 
     /// <summary>
-    /// Keeps what was read before the flash for the whole run, so a retry at a new address doesn't take the
-    /// flashing itself for the previous state.
+    /// Keeps what the device first answered for the whole run, usable or not, so a retry at a new address doesn't
+    /// take the flashing itself for the previous state. A read nothing answered is tried again.
     /// </summary>
     /// <param name="client">The client the action sends with.</param>
     /// <param name="device">The device as listed.</param>
     /// <returns>This run's flash.</returns>
     protected override Func<WizClient, WizDevice, CancellationToken, Task<bool>> Prepare(WizClient client, WizDevice device)
     {
+        var answered = false;
         IReadOnlyDictionary<string, object>? previous = null;
         return (sender, target, cancellationToken) => FlashAsync(
             sender,
             target,
-            async stop => previous ??= await ReadPreviousAsync(sender, target, stop).ConfigureAwait(false),
+            async stop =>
+            {
+                if (!answered)
+                {
+                    (answered, previous) = await ReadPreviousAsync(sender, target, stop).ConfigureAwait(false);
+                }
+
+                return previous;
+            },
             cancellationToken);
     }
 
@@ -141,19 +150,23 @@ public sealed class WizFlashAction : WizDeviceActionBase
     /// <param name="client">The client to read with.</param>
     /// <param name="device">The device to read.</param>
     /// <param name="cancellationToken">Cancels the read.</param>
-    /// <returns>A task completing with the params, or null if the device didn't say whether it's on.</returns>
-    private static async Task<IReadOnlyDictionary<string, object>?> ReadPreviousAsync(
+    /// <returns>
+    /// A task completing with whether the device answered, and the params, which are null if it didn't or didn't say
+    /// whether it's on.
+    /// </returns>
+    private static async Task<(bool Answered, IReadOnlyDictionary<string, object>? Params)> ReadPreviousAsync(
         WizClient client, WizDevice device, CancellationToken cancellationToken)
     {
         var status = await client.GetPilotAsync(device.IpAddress, cancellationToken: cancellationToken).ConfigureAwait(false);
         if (status?.State is not null)
         {
-            return WizRestorePayload.For(status);
+            return (true, WizRestorePayload.For(status));
         }
 
         var why = status is null ? "it didn't reply" : "its reply didn't say whether it's on";
-        Debug.WriteLine($"Couldn't read Wiz device '{device.Name}' before flashing it, because {why}; turning it off afterwards.");
-        return null;
+        // Trace, so the reason is also logged by Release builds.
+        Trace.WriteLine($"Couldn't read Wiz device '{device.Name}' before flashing it, because {why}; turning it off afterwards.");
+        return (status is not null, null);
     }
 
     /// <summary>Checks the light can show the chosen colour or temperature.</summary>
