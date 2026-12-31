@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using BCUKCompanion.Core;
 using BCUKCompanion.Core.Actions;
 using BCUKCompanion.Core.Tokens;
@@ -38,6 +39,20 @@ public sealed class ProgramTests
             registry.RegisteredKinds.OrderBy(p => p.Key));
     }
 
+    [Fact]
+    public void Permissions_CoverEventsAndEveryBotAction()
+    {
+        // RequiredPermission is fixed per type, so it can be read without the action's settings.
+        var needed = new EventActionTypeRegistry().RegisteredKinds.Values
+            .Where(type => type.IsSubclassOf(typeof(BotAction)))
+            .Select(type => ((BotAction)RuntimeHelpers.GetUninitializedObject(type)).RequiredPermission)
+            .ToList();
+
+        Assert.NotEmpty(needed);
+        Assert.Contains(ApiPermissions.CompanionEvents, AppPermissions.All);
+        Assert.Empty(needed.Except(AppPermissions.All));
+    }
+
     [SkippableFact]
     public void CreateOptions_NamesThisAppsFolderAndRepo()
     {
@@ -49,6 +64,7 @@ public sealed class ProgramTests
             var options = Program.CreateOptions(temp.Store, new WizClient(), treadmill.Client);
 
             Assert.Equal(Program.DataFolderName, options.DataFolderName);
+            Assert.Same(AppPermissions.All, options.Permissions);
             Assert.NotNull(options.Updates);
             Assert.Equal(("Battle-Cattle", "BCUK-Companion-ExpiredMinotaur"), (options.Updates.RepoOwner, options.Updates.RepoName));
             Assert.NotNull(options.AdditionalMenuItems);

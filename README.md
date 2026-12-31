@@ -27,6 +27,13 @@ published to the org's GitHub Packages feed.
   pushed), by calling `BCUK-Companion-Core`'s shared `companion-release.yml`.
 - `VERSION` — the app version the next release on `main` publishes.
 
+## Bot actions
+
+Mappings can also use the **BCUK bot** actions from the shared tray app (play a sound effect, join or leave
+voice, trigger or set a command, start a raffle, play a shared video). The app asks for their permissions at
+login, so someone logged in before 1.14.1 is asked to log in again. Unticking a permission there stops the
+actions that need it.
+
 ## Download
 
 Grab the latest `BCUKCompanion.ExpiredMinotaur-vX.Y.Z-win-x64.zip` from the
