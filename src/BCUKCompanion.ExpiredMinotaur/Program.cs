@@ -91,6 +91,7 @@ internal static class Program
         return new CompanionTrayAppOptions
         {
             DataFolderName = DataFolderName,
+            Permissions = AppPermissions.All,
             OnClientReady = readyClient => companionClient = readyClient,
             // Once balloons can show, reconnect the treadmill if it was connected when the app last ran.
             OnTrayIconReady = showBalloon =>

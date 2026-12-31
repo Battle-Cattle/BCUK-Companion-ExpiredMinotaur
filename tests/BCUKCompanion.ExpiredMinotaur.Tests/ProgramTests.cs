@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using BCUKCompanion.Core;
 using BCUKCompanion.Core.Actions;
 using BCUKCompanion.Core.Tokens;
@@ -18,24 +19,38 @@ public sealed class ProgramTests
     {
         var registry = Program.CreateRegistry();
 
+        // Core's own kinds (delay, loops, bot actions) come with every registry and change between Core
+        // releases, so take them from an empty one rather than listing them here.
+        var appKinds = new Dictionary<string, Type>
+        {
+            [WizTurnOnAction.ActionKind] = typeof(WizTurnOnAction),
+            [WizTurnOffAction.ActionKind] = typeof(WizTurnOffAction),
+            [WizToggleAction.ActionKind] = typeof(WizToggleAction),
+            [WizSetBrightnessAction.ActionKind] = typeof(WizSetBrightnessAction),
+            [WizSetColorAction.ActionKind] = typeof(WizSetColorAction),
+            [WizSetColorTemperatureAction.ActionKind] = typeof(WizSetColorTemperatureAction),
+            [WizFlashAction.ActionKind] = typeof(WizFlashAction),
+            [WizSaveStateAction.ActionKind] = typeof(WizSaveStateAction),
+            [WizRestoreStateAction.ActionKind] = typeof(WizRestoreStateAction),
+            [TreadmillNudgeSpeedAction.ActionKind] = typeof(TreadmillNudgeSpeedAction),
+        };
         Assert.Equal(
-            new Dictionary<string, Type>
-            {
-                [WizTurnOnAction.ActionKind] = typeof(WizTurnOnAction),
-                [WizTurnOffAction.ActionKind] = typeof(WizTurnOffAction),
-                [WizToggleAction.ActionKind] = typeof(WizToggleAction),
-                [WizSetBrightnessAction.ActionKind] = typeof(WizSetBrightnessAction),
-                [WizSetColorAction.ActionKind] = typeof(WizSetColorAction),
-                [WizSetColorTemperatureAction.ActionKind] = typeof(WizSetColorTemperatureAction),
-                [WizFlashAction.ActionKind] = typeof(WizFlashAction),
-                [WizSaveStateAction.ActionKind] = typeof(WizSaveStateAction),
-                [WizRestoreStateAction.ActionKind] = typeof(WizRestoreStateAction),
-                [TreadmillNudgeSpeedAction.ActionKind] = typeof(TreadmillNudgeSpeedAction),
-                [DelayAction.ActionKind] = typeof(DelayAction),
-                [LoopStartAction.ActionKind] = typeof(LoopStartAction),
-                [LoopEndAction.ActionKind] = typeof(LoopEndAction),
-            }.OrderBy(p => p.Key),
+            new EventActionTypeRegistry().RegisteredKinds.Concat(appKinds).OrderBy(p => p.Key),
             registry.RegisteredKinds.OrderBy(p => p.Key));
+    }
+
+    [Fact]
+    public void Permissions_CoverEventsAndEveryBotAction()
+    {
+        // RequiredPermission is fixed per type, so it can be read without the action's settings.
+        var needed = new EventActionTypeRegistry().RegisteredKinds.Values
+            .Where(type => type.IsSubclassOf(typeof(BotAction)))
+            .Select(type => ((BotAction)RuntimeHelpers.GetUninitializedObject(type)).RequiredPermission)
+            .ToList();
+
+        Assert.NotEmpty(needed);
+        Assert.Contains(ApiPermissions.CompanionEvents, AppPermissions.All);
+        Assert.Empty(needed.Except(AppPermissions.All));
     }
 
     [SkippableFact]
@@ -49,6 +64,7 @@ public sealed class ProgramTests
             var options = Program.CreateOptions(temp.Store, new WizClient(), treadmill.Client);
 
             Assert.Equal(Program.DataFolderName, options.DataFolderName);
+            Assert.Same(AppPermissions.All, options.Permissions);
             Assert.NotNull(options.Updates);
             Assert.Equal(("Battle-Cattle", "BCUK-Companion-ExpiredMinotaur"), (options.Updates.RepoOwner, options.Updates.RepoName));
             Assert.NotNull(options.AdditionalMenuItems);
