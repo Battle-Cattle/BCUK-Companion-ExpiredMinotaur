@@ -73,6 +73,22 @@ jobs:
           path: ~/.nuget/packages
           key: ${{ steps.nuget-cache.outputs.cache-primary-key }}
 
+  # Every source file needs 80% line coverage.
+  coverage-floor:
+    name: 80% line coverage per file
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage
+          path: coverage
+      - run: python3 .github/scripts/coverage-floor.py coverage
+
   # Publishes coverage in a job of its own, so only this job can mint the OIDC token qlty-action
   # trades for a Qlty upload; the restore, build and test steps never see it. GitHub gives fork
   # and Dependabot pull requests no OIDC token, and qlty-action fails the job when it can't get
