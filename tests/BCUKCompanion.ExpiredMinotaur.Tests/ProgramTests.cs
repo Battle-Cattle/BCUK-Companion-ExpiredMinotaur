@@ -18,23 +18,23 @@ public sealed class ProgramTests
     {
         var registry = Program.CreateRegistry();
 
+        // Core's own kinds (delay, loops, bot actions) come with every registry and change between Core
+        // releases, so take them from an empty one rather than listing them here.
+        var appKinds = new Dictionary<string, Type>
+        {
+            [WizTurnOnAction.ActionKind] = typeof(WizTurnOnAction),
+            [WizTurnOffAction.ActionKind] = typeof(WizTurnOffAction),
+            [WizToggleAction.ActionKind] = typeof(WizToggleAction),
+            [WizSetBrightnessAction.ActionKind] = typeof(WizSetBrightnessAction),
+            [WizSetColorAction.ActionKind] = typeof(WizSetColorAction),
+            [WizSetColorTemperatureAction.ActionKind] = typeof(WizSetColorTemperatureAction),
+            [WizFlashAction.ActionKind] = typeof(WizFlashAction),
+            [WizSaveStateAction.ActionKind] = typeof(WizSaveStateAction),
+            [WizRestoreStateAction.ActionKind] = typeof(WizRestoreStateAction),
+            [TreadmillNudgeSpeedAction.ActionKind] = typeof(TreadmillNudgeSpeedAction),
+        };
         Assert.Equal(
-            new Dictionary<string, Type>
-            {
-                [WizTurnOnAction.ActionKind] = typeof(WizTurnOnAction),
-                [WizTurnOffAction.ActionKind] = typeof(WizTurnOffAction),
-                [WizToggleAction.ActionKind] = typeof(WizToggleAction),
-                [WizSetBrightnessAction.ActionKind] = typeof(WizSetBrightnessAction),
-                [WizSetColorAction.ActionKind] = typeof(WizSetColorAction),
-                [WizSetColorTemperatureAction.ActionKind] = typeof(WizSetColorTemperatureAction),
-                [WizFlashAction.ActionKind] = typeof(WizFlashAction),
-                [WizSaveStateAction.ActionKind] = typeof(WizSaveStateAction),
-                [WizRestoreStateAction.ActionKind] = typeof(WizRestoreStateAction),
-                [TreadmillNudgeSpeedAction.ActionKind] = typeof(TreadmillNudgeSpeedAction),
-                [DelayAction.ActionKind] = typeof(DelayAction),
-                [LoopStartAction.ActionKind] = typeof(LoopStartAction),
-                [LoopEndAction.ActionKind] = typeof(LoopEndAction),
-            }.OrderBy(p => p.Key),
+            new EventActionTypeRegistry().RegisteredKinds.Concat(appKinds).OrderBy(p => p.Key),
             registry.RegisteredKinds.OrderBy(p => p.Key));
     }
 
