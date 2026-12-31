@@ -130,6 +130,7 @@ Qlty reports function complexity, too many returns, deep nesting, long parameter
 - Every new function or behaviour change **must** include or update an xUnit test in `tests/BCUKCompanion.ExpiredMinotaur.Tests`, mirroring the source folder (e.g. `Treadmill/` → `Treadmill/`).
 - When modifying existing behaviour, update affected tests before committing. Never leave a passing-but-wrong test.
 - A fix for a bug or a review finding gets a test that fails without the fix.
+- **Coverage floor:** each source file needs at least 80% line coverage, and CI fails below it. Nothing asks for more on coverage alone: 80% is a minimum, so don't add low-value tests to chase 100%. Behaviour changes still need a test. The `80% line coverage per file` job (`.github/scripts/coverage-floor.py`) checks CI's Windows report. Only a thin wrapper over hardware or the OS, with no decisions in it, gets `[ExcludeFromCodeCoverage(Justification = "...")]`.
 - Keep logic you can test free of BLE, UDP and WPF, so it can be tested without hardware. For example, `TreadmillSpeedFollower` takes only the speeds and times it's given, `ControlPointService` writes through `IControlPointWriter`, `WizClient`'s reply parsing is in static methods, and `WizModuleInference` sits outside its dialog. `WizClient`'s socket code is tested against a fake device on a loopback port (`FakeWizDevice`).
 - Windows and dialogs are tested too, on an STA thread through `WpfTest` (it shows dialogs modally and drives them once loaded). WPF only exists on Windows, so those tests are `[SkippableFact]`s that call `WindowsOnly.Skip()` first and keep every WPF type inside the lambda they pass to `WpfTest.Run`; CI's Windows job runs them. A window that opens a dialog takes a seam for showing it (e.g. `WizDevicesTab.ShowDialogWindow`) so a test can drive the dialog.
 - The Bluetooth radio sits behind `ITreadmillDevice`, `IBleConnector`/`IBleLink`/`IGattCharacteristicPort` and `IAdvertisementWatcher`. Only their Windows implementations in `Treadmill/Ble/WinRtBle.cs`, which just forward to WinRT and need real hardware, are `[ExcludeFromCodeCoverage]`; keep every decision out of them.
@@ -173,14 +174,14 @@ When one issue must be done before another, record it as a **GitHub dependency**
 
 ## PR Reviews (Qlty)
 
-Qlty's PR comments (code smells such as file/function complexity, too many returns, duplication, plus diff-coverage gaps) are this repo's standards, not optional suggestions. **Never dismiss or resolve a Qlty finding without fixing it**, and never reply that it "stays as is". This applies to inline review comments and to rows in the "new issues" or coverage summary alike. Where the fix goes depends on its scope:
+Qlty's PR comments (code smells such as file/function complexity, too many returns, duplication, plus coverage summaries) are this repo's standards, not optional suggestions. **Never dismiss or resolve a Qlty finding without fixing it**, and never reply that it "stays as is". This applies to inline review comments and to rows in the "new issues" or coverage summary alike. Where the fix goes depends on its scope:
 - **In the same PR** when the fix stays within what the PR changes: code it adds (a new file, function or test) or the code it rewrites.
 - **In a follow-up PR** when the fix means restructuring existing code beyond the PR's change, typically a file-complexity finding on a file that already existed. Leave the finding on the PR, say in the PR description which follow-up fixes it, and open that follow-up (based on this PR's branch if it needs its changes). If you're unsure which applies, ask the user.
 
 How to fix each kind:
 - **Complexity, returns or structure:** refactor (extract helpers or a module) until the metric is under the threshold, keeping behaviour unchanged and tests green.
 - **File complexity ("High total complexity"):** the summary row doesn't name the file and Qlty's issue page needs a login, so ask the user which file it is instead of guessing. A file the PR creates is fixed in the PR; an existing file is a follow-up, as above. Either way, read the whole file and choose the split that follows the code's own seams over moving out whatever lifts out most easily: parsing or validation into the module that already owns it, repeated branching folded into a shared helper, or routes split by domain. Say which option you chose and why, and leave headroom under the threshold so the next small change doesn't trip it again.
-- **Uncovered new lines:** add tests that cover them, in the same PR.
+- **Uncovered new lines:** nothing to do by themselves. The requirement is 80% line coverage in each file, enforced by CI (see Tests). Add tests in the same PR when that fails, or when a changed behaviour has none.
 
 After pushing a fix, check that Qlty's next analysis of that PR no longer lists the finding.
 
