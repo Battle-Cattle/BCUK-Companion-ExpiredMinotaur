@@ -96,7 +96,11 @@ public sealed class ProgramTests
         {
             using var pedals = new BCUKCompanion.ExpiredMinotaur.FootPedal.PedalService(() => input, time);
             var options = Program.CreateOptions(temp.Store, new WizClient(), treadmill.Client, pedals: pedals);
-            void Press() => input.Press(new BCUKCompanion.ExpiredMinotaur.FootPedal.KeyChange("VID_1", 66, true));
+            void Press()
+            {
+                input.Press(new BCUKCompanion.ExpiredMinotaur.FootPedal.KeyChange("VID_1", 66, true));
+                input.Press(new BCUKCompanion.ExpiredMinotaur.FootPedal.KeyChange("VID_1", 66, false));
+            }
 
             Assert.NotNull(options.OnInputRunnerReady);
             options.OnInputRunnerReady((name, _) =>
