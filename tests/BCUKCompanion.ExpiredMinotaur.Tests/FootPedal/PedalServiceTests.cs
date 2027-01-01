@@ -104,6 +104,24 @@ public sealed class PedalServiceTests
     }
 
     [Fact]
+    public void A_keyboard_arriving_keeps_a_pending_tap()
+    {
+        using var service = Start(Left());
+        var reports = new RawKeyboardReports(_ => string.Empty);
+        Press(true);
+        Press(false);
+
+        // As RawKeyboardInput forwards a device change: only one that reports a removal reaches the listener.
+        if (reports.DeviceChanged(1))
+        {
+            input.Remove(0);
+        }
+
+        Wait(300);
+        Assert.Equal(["Left (tap) x1"], ran);
+    }
+
+    [Fact]
     public void Reloading_swaps_in_the_saved_pedals_and_drops_the_press_in_progress()
     {
         var config = new ActionsConfig { Pedals = [Left()] };
