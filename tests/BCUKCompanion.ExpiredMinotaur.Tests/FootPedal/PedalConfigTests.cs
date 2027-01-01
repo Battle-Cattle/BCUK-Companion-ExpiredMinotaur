@@ -62,6 +62,18 @@ public sealed class PedalConfigTests : IDisposable
     }
 
     [Fact]
+    public void Null_pedal_and_shortcut_lists_are_treated_as_empty()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(temp.Store.ConfigFilePath)!);
+        File.WriteAllText(temp.Store.ConfigFilePath, """{ "Pedals": null, "Shortcuts": null }""");
+
+        var loaded = temp.Store.Load();
+
+        Assert.Empty(loaded.Pedals);
+        Assert.Empty(loaded.Shortcuts);
+    }
+
+    [Fact]
     public void Wiz_actions_on_one_light_and_treadmill_actions_declare_their_device()
     {
         var device = Guid.NewGuid();

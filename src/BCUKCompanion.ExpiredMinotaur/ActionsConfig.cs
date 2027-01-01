@@ -20,10 +20,10 @@ public sealed record ActionsConfig : IEventActionMappingsConfig, IActionShortcut
     public List<EventActionMapping> Mappings { get; init; } = [];
 
     /// <summary>Keyboard shortcuts that run actions, edited on the Shortcuts tab.</summary>
-    public List<ActionShortcut> Shortcuts { get; init; } = [];
+    public List<ActionShortcut> Shortcuts { get; init => field = value ?? []; } = [];
 
     /// <summary>The foot pedals and what each way of pressing them runs.</summary>
-    public List<Pedal> Pedals { get; init; } = [];
+    public List<Pedal> Pedals { get; init => field = value ?? []; } = [];
 
     /// <summary>How long after a pedal comes up a second press still makes a double tap, in milliseconds.</summary>
     public int PedalDoubleTapMs { get; init; } = 300;
