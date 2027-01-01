@@ -74,6 +74,28 @@ public sealed class ProgramTests
     }
 
     [SkippableFact]
+    public void CreateOptions_LoadsTheSavedShortcutsAndTakesTheInputRunner()
+    {
+        WindowsOnly.Skip();
+        using var temp = new TempActionsStore();
+        var treadmill = new FakeTreadmill();
+        temp.Store.Save(new ActionsConfig
+        {
+            Shortcuts = [new BCUKCompanion.Core.Shortcuts.ActionShortcut("Faster", "Ctrl+Alt+F", [])],
+        });
+        WpfTest.Run(() =>
+        {
+            var options = Program.CreateOptions(temp.Store, new WizClient(), treadmill.Client);
+
+            Assert.NotNull(options.LoadShortcuts);
+            Assert.Equal("Faster", Assert.Single(options.LoadShortcuts()).Name);
+            Assert.NotNull(options.OnInputRunnerReady);
+            options.OnInputRunnerReady((_, _) => Task.CompletedTask); // no pedals: nothing to start
+        });
+        treadmill.Client.Dispose();
+    }
+
+    [SkippableFact]
     public void CreateOptions_HandsTheTrayBalloonToTheTreadmillAutoReconnect()
     {
         WindowsOnly.Skip();

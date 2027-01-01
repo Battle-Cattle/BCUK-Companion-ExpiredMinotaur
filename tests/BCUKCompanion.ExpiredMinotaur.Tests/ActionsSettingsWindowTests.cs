@@ -25,7 +25,7 @@ public sealed class ActionsSettingsWindowTests
     }
 
     [SkippableFact]
-    public void ShowsTheTreadmillPanelAndBothTabs()
+    public void ShowsTheTreadmillPanelAndEveryTab()
     {
         WindowsOnly.Skip();
         using var temp = new TempActionsStore();
@@ -36,7 +36,7 @@ public sealed class ActionsSettingsWindowTests
 
             Assert.Equal("Actions", window.Title);
             Assert.Single(WpfTest.All<TreadmillPanel>(window));
-            Assert.Equal(["Devices", "Event Mappings"], WpfTest.All<TabItem>(window).Select(t => t.Header));
+            Assert.Equal(["Devices", "Event Mappings", "Shortcuts"], WpfTest.All<TabItem>(window).Select(t => t.Header));
         });
         treadmill.Client.Dispose();
     }
@@ -69,6 +69,62 @@ public sealed class ActionsSettingsWindowTests
         var action = Assert.IsType<WizTurnOnAction>(Assert.Single(saved.Mappings[0].Actions));
         Assert.Equal(Desk.Id, action.DeviceId);
         Assert.Empty(saved.Mappings[1].Actions);
+        treadmill.Client.Dispose();
+    }
+
+    [SkippableFact]
+    public void Save_KeepsThePedalsAndShortcuts()
+    {
+        WindowsOnly.Skip();
+        using var temp = new TempActionsStore();
+        var action = new WizTurnOnAction { DeviceId = Desk.Id };
+        temp.Store.Save(new ActionsConfig
+        {
+            Devices = [Desk],
+            Shortcuts = [new BCUKCompanion.Core.Shortcuts.ActionShortcut("Lights", "Ctrl+Alt+L", [action])],
+            Pedals = [new BCUKCompanion.ExpiredMinotaur.FootPedal.Pedal { Name = "Left", Tap = [action] }],
+            PedalDoubleTapMs = 250,
+            PedalHoldMs = 600,
+        });
+        var treadmill = new FakeTreadmill();
+        WpfTest.Run(async () =>
+        {
+            var window = new ActionsSettingsWindow(temp.Store, new WizClient(), treadmill.Client);
+
+            WpfTest.Click(window, "Save");
+            await WpfTest.WaitUntil(() => WpfTest.Texts(window).Any(t => t.StartsWith("Saved to")));
+        });
+
+        var saved = temp.Store.Load();
+        Assert.Equal("Left", Assert.Single(saved.Pedals).Name);
+        Assert.Equal("Lights", Assert.Single(saved.Shortcuts).Name);
+        Assert.Equal((250, 600), (saved.PedalDoubleTapMs, saved.PedalHoldMs));
+        treadmill.Client.Dispose();
+    }
+
+    [SkippableFact]
+    public void CountActions_IncludesShortcutsAndRemovesNothing()
+    {
+        WindowsOnly.Skip();
+        using var temp = new TempActionsStore();
+        var action = new WizTurnOnAction { DeviceId = Desk.Id };
+        temp.Store.Save(new ActionsConfig
+        {
+            Devices = [Desk],
+            Mappings = [new EventActionMapping("Hydrate", [action])],
+            Shortcuts = [new BCUKCompanion.Core.Shortcuts.ActionShortcut("Lights", "Ctrl+Alt+L", [action])],
+        });
+        var treadmill = new FakeTreadmill();
+        WpfTest.Run(() =>
+        {
+            var window = new ActionsSettingsWindow(temp.Store, new WizClient(), treadmill.Client);
+            var count = typeof(ActionsSettingsWindow).GetMethod("CountActions", BindingFlags.Instance | BindingFlags.NonPublic)
+                ?? throw new MissingMethodException("CountActions");
+            Func<IEventAction, bool> all = _ => true;
+
+            Assert.Equal(2, count.Invoke(window, [all]));
+            Assert.Equal(2, count.Invoke(window, [all]));
+        });
         treadmill.Client.Dispose();
     }
 
