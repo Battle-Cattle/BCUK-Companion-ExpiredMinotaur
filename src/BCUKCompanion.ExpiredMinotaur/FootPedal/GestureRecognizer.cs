@@ -76,34 +76,41 @@ internal sealed class GestureRecognizer(bool useDoubleTap, bool useHold, int dou
     /// <returns>The gesture this completes, or null.</returns>
     public PedalGesture? Up(long now)
     {
-        if (Tick(now) is { } late)
+        if (Tick(now) is not { } late)
         {
-            // The hold came due but its timer hadn't run yet; this release ends it.
-            if (state == State.Fired)
-            {
-                Enter(State.Idle);
-            }
-
-            return late;
+            return Release(now);
         }
 
+        // The hold came due but its timer hadn't run yet; this release ends it.
+        if (state == State.Fired)
+        {
+            Enter(State.Idle);
+        }
+
+        return late;
+    }
+
+    /// <summary>Handles a release with nothing overdue.</summary>
+    /// <param name="now">The current time in milliseconds.</param>
+    /// <returns>A tap when the release completes one, otherwise null.</returns>
+    private PedalGesture? Release(long now)
+    {
+        var tapped = state == State.Pressed && !useDoubleTap;
         switch (state)
         {
             case State.Pressed when useDoubleTap:
                 Enter(State.AwaitingSecondTap, now + doubleTapMs);
-                return null;
-            case State.Pressed:
-                Enter(State.Idle);
-                return PedalGesture.Tap;
+                break;
             case State.DoubleTapped:
                 Enter(State.IgnoringExtraTaps, now + doubleTapMs);
-                return null;
+                break;
+            case State.Pressed:
             case State.Fired:
                 Enter(State.Idle);
-                return null;
-            default:
-                return null;
+                break;
         }
+
+        return tapped ? PedalGesture.Tap : null;
     }
 
     /// <summary>Fires whatever has come due: a hold, or a tap that never got its second tap.</summary>
