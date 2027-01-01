@@ -131,9 +131,64 @@ public sealed class PedalServiceTests
         service.Reload();
         Wait(1000);
         Assert.Empty(ran);
+        Press(false);
         Press(true);
         Wait(500);
         Assert.Equal(["Right (hold) x1"], ran);
+    }
+
+    [Fact]
+    public void A_key_held_over_a_reload_does_not_run_again_until_released()
+    {
+        using var service = Start(Left() with { DoubleTap = [], Hold = [] });
+        Press(true);
+        service.Reload();
+        Press(true);
+        Press(false);
+        Assert.Equal(["Left (tap) x1"], ran);
+        Press(true);
+        Assert.Equal(["Left (tap) x1", "Left (tap) x1"], ran);
+    }
+
+    [Fact]
+    public void Unplugging_forgets_a_key_ignored_since_a_reload()
+    {
+        using var service = Start(Left() with { DoubleTap = [], Hold = [] });
+        Press(true);
+        service.Reload();
+        input.Remove(0);
+        Press(true);
+        Assert.Equal(["Left (tap) x1", "Left (tap) x1"], ran);
+    }
+
+    [Fact]
+    public void Reloading_keeps_the_keyboard_registration()
+    {
+        using var service = Start(Left());
+        service.Reload();
+        Assert.Equal(1, created);
+        Assert.False(input.Disposed);
+    }
+
+    [Fact]
+    public void Removing_every_pedal_closes_the_input()
+    {
+        var config = new ActionsConfig { Pedals = [Left()] };
+        using var service = Start(() => config);
+        config = new ActionsConfig();
+        service.Reload();
+        Assert.True(input.Disposed);
+    }
+
+    [Fact]
+    public void A_reload_that_cannot_read_the_config_stops_the_old_pedals()
+    {
+        var fail = false;
+        using var service = Start(() => fail ? throw new IOException("in use") : new ActionsConfig { Pedals = [Left()] });
+        fail = true;
+        service.Reload();
+        Assert.True(input.Disposed);
+        Assert.Equal(["Foot pedal not working: in use"], balloons);
     }
 
     [Fact]

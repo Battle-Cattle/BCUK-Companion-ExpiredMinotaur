@@ -24,8 +24,8 @@ internal sealed class PedalService(Func<IPedalInput> createInput, TimeProvider t
     }
 
     /// <summary>
-    /// Replaces the running pedals with the saved ones, dropping presses in progress. Does nothing before
-    /// <see cref="Start"/>. Call it on the UI thread.
+    /// Replaces the running pedals with the saved ones, dropping presses in progress. The keyboards stay
+    /// registered while there are pedals. Does nothing before <see cref="Start"/>. Call it on the UI thread.
     /// </summary>
     public void Reload()
     {
@@ -34,22 +34,37 @@ internal sealed class PedalService(Func<IPedalInput> createInput, TimeProvider t
             return;
         }
 
-        listener?.Dispose();
-        listener = null;
         try
         {
             var config = load();
-            if (config.Pedals is { Count: > 0 })
+            if (config.Pedals is not { Count: > 0 })
+            {
+                Stop();
+            }
+            else if (listener is null)
             {
                 listener = new PedalListener(createInput(), config, run, timeProvider);
+            }
+            else
+            {
+                listener.Update(config);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Win32Exception)
         {
+            // The old pedals may hold actions the save removed, so they stop too.
+            Stop();
             showBalloon("Foot pedal not working", ex.Message);
         }
     }
 
     /// <summary>Stops listening.</summary>
-    public void Dispose() => listener?.Dispose();
+    public void Dispose() => Stop();
+
+    /// <summary>Drops the listener, if there is one.</summary>
+    private void Stop()
+    {
+        listener?.Dispose();
+        listener = null;
+    }
 }

@@ -63,6 +63,9 @@ with the app closed, then start the app. Saving in **Actions...** reloads the pe
 `%APPDATA%\BcukFootPedal\settings.json`. The pedal's key still reaches the focused app. Close the standalone
 app first, or both will act on a press.
 
+A binding is for a pedal model and key, not one unit: a second pedal of the same model that types the same key
+runs the same actions.
+
 ## Shared devices
 
 Redemptions, commands, shortcuts and pedals take turns on a light or the treadmill. A run waits until the one
