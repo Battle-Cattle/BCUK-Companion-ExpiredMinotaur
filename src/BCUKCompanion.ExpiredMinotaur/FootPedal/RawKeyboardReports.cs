@@ -26,12 +26,16 @@ internal sealed class RawKeyboardReports(Func<nint, string> readPath)
         return IdOf(device) is { } id ? new KeyChange(id, key, (flags & KeyIsUp) == 0, device) : null;
     }
 
-    /// <summary>Handles a device arriving or leaving. Windows reuses handles, so what was remembered is dropped.</summary>
+    /// <summary>
+    /// Handles a device arriving or leaving. Windows reuses handles, so what was remembered for that one is
+    /// dropped. Others are kept: re-reading a held pedal's path could fail and lose its release.
+    /// </summary>
     /// <param name="change">What happened, as <c>WM_INPUT_DEVICE_CHANGE</c> says it.</param>
+    /// <param name="device">The handle of the device that changed.</param>
     /// <returns>True when a device was removed.</returns>
-    public bool DeviceChanged(nint change)
+    public bool DeviceChanged(nint change, nint device)
     {
-        ids.Clear();
+        ids.Remove(device);
         return change == Removal;
     }
 

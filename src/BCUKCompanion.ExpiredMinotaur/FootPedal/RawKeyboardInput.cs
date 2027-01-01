@@ -49,7 +49,7 @@ internal sealed class RawKeyboardInput : NativeWindow, IPedalInput
         {
             OnRawInput(m.LParam);
         }
-        else if (m.Msg == WmInputDeviceChange && reports.DeviceChanged(m.WParam))
+        else if (m.Msg == WmInputDeviceChange && reports.DeviceChanged(m.WParam, m.LParam))
         {
             DeviceRemoved?.Invoke(m.LParam);
         }

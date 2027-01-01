@@ -43,12 +43,22 @@ public sealed class RawKeyboardReportsTests
     [Theory]
     [InlineData(1, false)]
     [InlineData(2, true)]
-    public void A_device_change_forgets_the_models_and_says_if_one_left(int change, bool removed)
+    public void A_device_change_forgets_that_devices_model_and_says_if_it_left(int change, bool removed)
     {
         var reports = Reports();
         reports.Read(1, 66, 0, 5);
-        Assert.Equal(removed, reports.DeviceChanged(change));
+        Assert.Equal(removed, reports.DeviceChanged(change, 5));
         reports.Read(1, 66, 0, 5);
         Assert.Equal(2, reads);
+    }
+
+    [Fact]
+    public void Another_device_changing_keeps_a_held_pedals_release()
+    {
+        var reports = Reports();
+        reports.Read(1, 66, 0, 5);
+        reports.DeviceChanged(1, 7);
+        path = string.Empty;
+        Assert.Equal(new KeyChange("VID_1", 66, false, 5), reports.Read(1, 66, 1, 5));
     }
 }

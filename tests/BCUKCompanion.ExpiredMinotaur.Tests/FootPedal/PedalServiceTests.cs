@@ -112,7 +112,7 @@ public sealed class PedalServiceTests
         Press(false);
 
         // As RawKeyboardInput forwards a device change: only one that reports a removal reaches the listener.
-        if (reports.DeviceChanged(1))
+        if (reports.DeviceChanged(1, 7))
         {
             input.Remove(0);
         }
