@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using BCUKCompanion.Core;
 using BCUKCompanion.Core.Actions;
 using BCUKCompanion.Core.Tokens;
+using BCUKCompanion.ExpiredMinotaur.Tests.FootPedal;
 using BCUKCompanion.ExpiredMinotaur.Tests.Treadmill;
 using BCUKCompanion.ExpiredMinotaur.Tests.Wiz;
 using BCUKCompanion.ExpiredMinotaur.Treadmill.Actions;
@@ -70,6 +71,52 @@ public sealed class ProgramTests
             Assert.NotNull(options.AdditionalMenuItems);
             Assert.Equal("Actions...", Assert.Single(options.AdditionalMenuItems).Text);
         });
+        treadmill.Client.Dispose();
+    }
+
+    [SkippableFact]
+    public void CreateOptions_RunsPedalsThroughTheInputRunnerAndReloadsThemWithTheShortcuts()
+    {
+        WindowsOnly.Skip();
+        using var temp = new TempActionsStore();
+        var treadmill = new FakeTreadmill();
+        var input = new FakeInput();
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        var pedal = new BCUKCompanion.ExpiredMinotaur.FootPedal.Pedal
+        {
+            Name = "Left", DeviceId = "VID_1", Key = 66, Tap = [new DelayAction()],
+        };
+        temp.Store.Save(new ActionsConfig
+        {
+            Shortcuts = [new BCUKCompanion.Core.Shortcuts.ActionShortcut("Faster", "Ctrl+Alt+F", [])],
+            Pedals = [pedal],
+        });
+        var ran = new List<string>();
+        WpfTest.Run(() =>
+        {
+            using var pedals = new BCUKCompanion.ExpiredMinotaur.FootPedal.PedalService(() => input, time);
+            var options = Program.CreateOptions(temp.Store, new WizClient(), treadmill.Client, pedals: pedals);
+            void Press()
+            {
+                input.Press(new BCUKCompanion.ExpiredMinotaur.FootPedal.KeyChange("VID_1", 66, true));
+                input.Press(new BCUKCompanion.ExpiredMinotaur.FootPedal.KeyChange("VID_1", 66, false));
+            }
+
+            Assert.NotNull(options.OnInputRunnerReady);
+            options.OnInputRunnerReady((name, _) =>
+            {
+                ran.Add(name);
+                return Task.CompletedTask;
+            });
+            Press();
+
+            temp.Store.Save(temp.Store.Load() with { Pedals = [pedal with { Name = "Right" }] });
+            Assert.NotNull(options.LoadShortcuts);
+            Assert.Equal("Faster", Assert.Single(options.LoadShortcuts()).Name);
+            Press();
+        });
+
+        Assert.Equal(["Left (tap)", "Right (tap)"], ran);
         treadmill.Client.Dispose();
     }
 

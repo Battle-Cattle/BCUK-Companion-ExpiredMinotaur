@@ -6,7 +6,7 @@ namespace BCUKCompanion.ExpiredMinotaur.Wiz.Actions;
 /// Shared device-resolution, plug-compatibility, and dispatch boilerplate for the Wiz action
 /// kinds that target a specific device (everything except <see cref="DelayAction"/>).
 /// </summary>
-public abstract class WizDeviceActionBase : IEventAction
+public abstract class WizDeviceActionBase : IDeviceEventAction
 {
     /// <summary>The <see cref="WizDevice.Id"/> of the device the action targets.</summary>
     public Guid DeviceId { get; set; }
@@ -16,6 +16,11 @@ public abstract class WizDeviceActionBase : IEventAction
 
     /// <summary>Whether the action also works on plugs, not just lights.</summary>
     protected abstract bool SupportsPlugs { get; }
+
+    /// <summary>Names the targeted device, so other runs using it wait their turn.</summary>
+    /// <param name="context">Unused: the device's id is part of the action.</param>
+    /// <returns>A single key made from <see cref="DeviceId"/>.</returns>
+    public IReadOnlyCollection<string> GetDeviceKeys(IEventActionContext context) => [$"wiz:{DeviceId}"];
 
     /// <summary>Describes the action for the mappings list, e.g. "Desk lamp: TurnOn".</summary>
     /// <param name="context">Provides the device list, to show the device's name.</param>

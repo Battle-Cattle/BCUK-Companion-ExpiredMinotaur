@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using BCUKCompanion.Core;
 using BCUKCompanion.Core.Actions;
+using BCUKCompanion.ExpiredMinotaur.FootPedal;
 using BCUKCompanion.ExpiredMinotaur.Treadmill;
 using BCUKCompanion.ExpiredMinotaur.Treadmill.UI;
 using BCUKCompanion.ExpiredMinotaur.Wiz;
@@ -15,6 +16,7 @@ namespace BCUKCompanion.ExpiredMinotaur;
 /// <summary>
 /// The single settings window for every integration: a "Devices" tab for Wiz devices
 /// (<see cref="WizDevicesTab"/>), a treadmill connection panel (<see cref="TreadmillPanel"/>),
+/// a "Shortcuts" tab for keyboard shortcuts,
 /// and one "Event Mappings" tab whose actions can mix Wiz and Treadmill (and Delay) kinds in the
 /// same mapping — replacing the old separate WizSettingsWindow/TreadmillSettingsWindow, each of
 /// which only let a mapping use its own integration's action kinds.
@@ -52,7 +54,7 @@ public sealed class ActionsSettingsWindow : EventActionMappingsWindow<ActionsCon
         var devicesTab = new WizDevicesTab(
             devices,
             wizClient,
-            new WizDevicesTabHost(message => StatusText.Text = message, RemoveActions, RefreshActionsList, CountActions));
+            new WizDevicesTabHost(message => StatusText.Text = message, RemoveDeviceActions, RefreshActionsList, CountActions));
 
         var tabs = new TabControl
         {
@@ -60,6 +62,8 @@ public sealed class ActionsSettingsWindow : EventActionMappingsWindow<ActionsCon
         };
         tabs.Items.Add(new TabItem { Header = "Devices", Content = devicesTab });
         tabs.Items.Add(new TabItem { Header = "Event Mappings", Content = BuildMappingsTab() });
+
+        tabs.Items.Add(new TabItem { Header = "Shortcuts", Content = BuildShortcutsTab() });
 
         var bottomPanel = BuildFooter();
 
@@ -104,12 +108,43 @@ public sealed class ActionsSettingsWindow : EventActionMappingsWindow<ActionsCon
 
     /// <summary>Counts the mapped actions a predicate matches, without removing any.</summary>
     /// <param name="matches">Returns true for each action to count.</param>
-    /// <returns>The number of matching actions across all mappings.</returns>
-    private int CountActions(Func<IEventAction, bool> matches) => Mappings.SelectMany(m => m.Actions).Count(matches);
+    /// <returns>The number of matching actions across all mappings, shortcuts and pedals.</returns>
+    private int CountActions(Func<IEventAction, bool> matches)
+    {
+        var count = 0;
+        // Only the shell can see the Shortcuts tab's actions, so count while asking it to remove none.
+        RemoveActions(action =>
+        {
+            count += matches(action) ? 1 : 0;
+            return false;
+        });
+        return count + PedalActionLists().Sum(actions => actions.Count(matches));
+    }
+
+    /// <summary>Removes the actions a predicate matches from every mapping, shortcut and pedal.</summary>
+    /// <param name="matches">Returns true for each action to remove.</param>
+    /// <returns>The number removed.</returns>
+    private int RemoveDeviceActions(Func<IEventAction, bool> matches) =>
+        RemoveActions(matches) + PedalActionLists().Sum(actions => actions.RemoveAll(action => matches(action)));
+
+    /// <summary>The window's own copy of every pedal's action lists, saved with the rest.</summary>
+    /// <returns>Three lists per pedal.</returns>
+    private IEnumerable<List<IEventAction>> PedalActionLists() =>
+        InitialConfig.Pedals.OfType<Pedal>().SelectMany(p => new[] { p.Tap, p.DoubleTap, p.Hold });
 
     /// <summary>Snapshots the window's current devices and mappings for saving or testing.</summary>
-    /// <returns>A new config holding copies of the device list and the mappings.</returns>
-    protected override ActionsConfig BuildConfig() => new() { Devices = devices.ToList(), Mappings = Mappings.ToList() };
+    /// <returns>
+    /// A new config holding copies of the device list and the mappings, and the pedal settings as loaded, less any removed with a device.
+    /// The shell fills in the shortcuts when it saves.
+    /// </returns>
+    protected override ActionsConfig BuildConfig() => new()
+    {
+        Devices = devices.ToList(),
+        Mappings = Mappings.ToList(),
+        Pedals = InitialConfig.Pedals,
+        PedalDoubleTapMs = InitialConfig.PedalDoubleTapMs,
+        PedalHoldMs = InitialConfig.PedalHoldMs,
+    };
 
     /// <summary>The Wiz and treadmill contexts the mapped actions validate and run against.</summary>
     /// <returns>A composite of a Wiz context over the window's device list and a treadmill context.</returns>

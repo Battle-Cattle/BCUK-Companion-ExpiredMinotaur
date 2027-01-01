@@ -34,6 +34,43 @@ voice, trigger or set a command, start a raffle, play a shared video). The app a
 login, so someone logged in before 1.14.1 is asked to log in again. Unticking a permission there stops the
 actions that need it.
 
+## Keyboard shortcuts
+
+The **Shortcuts** tab in **Actions...** runs a list of actions from a key combination, whichever app has focus.
+
+## Foot pedal
+
+A USB foot pedal that types a key (such as the PCsensor FS2007) can run actions on tap, double tap and hold.
+There is no settings tab for it yet: add it to `%APPDATA%\BCUKCompanion.ExpiredMinotaur\actions-config.json`
+with the app closed, then start the app. Saving in **Actions...** reloads the pedals.
+
+```json
+"PedalDoubleTapMs": 300,
+"PedalHoldMs": 500,
+"Pedals": [
+  {
+    "Name": "Pedal",
+    "DeviceId": "VID_3553&PID_B001&MI_00",
+    "Key": 66,
+    "Tap": [ { "kind": "treadmill.nudgeSpeed", "DeltaKmh": 0.5 } ],
+    "DoubleTap": [],
+    "Hold": []
+  }
+]
+```
+
+`DeviceId` and `Key` are the values the standalone BCUK Foot Pedal app saved in
+`%APPDATA%\BcukFootPedal\settings.json`. The pedal's key still reaches the focused app. Close the standalone
+app first, or both will act on a press.
+
+A binding is for a pedal model and key, not one unit: a second pedal of the same model that types the same key
+runs the same actions.
+
+## Shared devices
+
+Redemptions, commands, shortcuts and pedals take turns on a light or the treadmill. A run waits until the one
+before it has finished, including a Flash or a Delay.
+
 ## Download
 
 Grab the latest `BCUKCompanion.ExpiredMinotaur-vX.Y.Z-win-x64.zip` from the

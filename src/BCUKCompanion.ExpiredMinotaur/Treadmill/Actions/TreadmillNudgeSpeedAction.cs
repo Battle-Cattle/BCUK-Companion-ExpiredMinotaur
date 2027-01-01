@@ -8,7 +8,7 @@ namespace BCUKCompanion.ExpiredMinotaur.Treadmill.Actions;
 /// redemption). There's no Start/Stop kind — the treadmill is expected to already be
 /// running before any bot event fires.
 /// </summary>
-public sealed class TreadmillNudgeSpeedAction : IEventAction
+public sealed class TreadmillNudgeSpeedAction : IDeviceEventAction
 {
     /// <summary>The <c>kind</c> this action is stored under in actions-config.json.</summary>
     public const string ActionKind = "treadmill.nudgeSpeed";
@@ -22,6 +22,11 @@ public sealed class TreadmillNudgeSpeedAction : IEventAction
     /// <inheritdoc/>
     [JsonIgnore]
     public string Kind => ActionKind;
+
+    /// <summary>Names the treadmill, so other runs using it wait their turn.</summary>
+    /// <param name="context">Unused: there is only one treadmill.</param>
+    /// <returns>The treadmill's single key.</returns>
+    public IReadOnlyCollection<string> GetDeviceKeys(IEventActionContext context) => ["treadmill"];
 
     /// <summary>Describes the action for the mappings list, e.g. "Speed up by 1.0 km/h".</summary>
     /// <param name="context">Unused: the description needs no live state.</param>

@@ -22,6 +22,9 @@ The rest of the first-party code is this app's own integrations:
   kinds, device dialogs and `WizActionEditor`.
 - `Treadmill/` — an FTMS treadmill over Bluetooth LE: `TreadmillClient`,
   `treadmill.nudgeSpeed`, and `TreadmillActionEditor`.
+- `FootPedal/` — a USB foot pedal read with Raw Input: press timing
+  (`GestureRecognizer`, `PedalEngine`) and `PedalListener`, which runs a
+  gesture's actions through the shell's input runner.
 - `ActionsSettingsWindow` / `ActionsConfigStore` — the "Actions..." tray
   window (a subclass of the Shell's `EventActionMappingsWindow`) and its
   `actions-config.json`.
