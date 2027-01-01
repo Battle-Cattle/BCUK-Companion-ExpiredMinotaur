@@ -107,33 +107,40 @@ public sealed class ActionsSettingsWindowTests
     }
 
     [SkippableFact]
-    public void RemovingADevicesActions_ReachesThePedals()
+    public void RemovingADevice_RemovesItsPedalActionsFromTheSavedConfig()
     {
         WindowsOnly.Skip();
         using var temp = new TempActionsStore();
         var action = new WizTurnOnAction { DeviceId = Desk.Id };
-        var keep = new WizTurnOnAction { DeviceId = Guid.NewGuid() };
         temp.Store.Save(new ActionsConfig
         {
             Devices = [Desk],
-            Pedals = [new BCUKCompanion.ExpiredMinotaur.FootPedal.Pedal { Tap = [action, keep], Hold = [action] }],
+            Pedals = [new BCUKCompanion.ExpiredMinotaur.FootPedal.Pedal { Tap = [action, new DelayAction()], Hold = [action] }],
         });
         var treadmill = new FakeTreadmill();
         WpfTest.Run(async () =>
         {
             var window = new ActionsSettingsWindow(temp.Store, new WizClient(), treadmill.Client);
-            Func<IEventAction, bool> onDesk = a => a is WizTurnOnAction wiz && wiz.DeviceId == Desk.Id;
-            object? Invoke(string name) => typeof(ActionsSettingsWindow)
-                .GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic)?.Invoke(window, [onDesk]);
+            var tab = WpfTest.All<WizDevicesTab>(window).Single();
+            var list = WpfTest.All<ListBox>(tab).Single();
+            list.SelectedItem = list.Items[0];
+            var questions = new List<string>();
+            tab.ConfirmRemoval = question =>
+            {
+                questions.Add(question);
+                return true;
+            };
 
-            Assert.Equal(2, Invoke("CountActions"));
-            Assert.Equal(2, Invoke("RemoveDeviceActions"));
+            WpfTest.Click(tab, "Remove");
+            Assert.Equal([WizDeviceList.ConfirmRemoveMessage("Desk", 2)], questions);
             WpfTest.Click(window, "Save");
             await WpfTest.WaitUntil(() => WpfTest.Texts(window).Any(t => t.StartsWith("Saved to")));
         });
 
-        var pedal = Assert.Single(temp.Store.Load().Pedals);
-        Assert.Equal(keep.DeviceId, Assert.IsType<WizTurnOnAction>(Assert.Single(pedal.Tap)).DeviceId);
+        var saved = temp.Store.Load();
+        Assert.Empty(saved.Devices);
+        var pedal = Assert.Single(saved.Pedals);
+        Assert.IsType<DelayAction>(Assert.Single(pedal.Tap));
         Assert.Empty(pedal.Hold);
         treadmill.Client.Dispose();
     }
