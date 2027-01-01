@@ -11,10 +11,4 @@ internal static class DevicePath
         var parts = path.Split('#');
         return (parts.Length > 1 ? parts[1] : path).ToUpperInvariant();
     }
-
-    /// <summary>Whether a Raw Input report is a real key from a real device.</summary>
-    /// <param name="key">The virtual-key code reported.</param>
-    /// <param name="device">The device's handle; zero when another program typed the key.</param>
-    /// <returns>False for the filler in multi-part key sequences (key 255) and for typed-by-software keys.</returns>
-    public static bool IsRealKey(int key, nint device) => key != 255 && device != 0;
 }

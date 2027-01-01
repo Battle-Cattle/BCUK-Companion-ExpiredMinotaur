@@ -10,15 +10,14 @@ namespace BCUKCompanion.ExpiredMinotaur.FootPedal;
 /// Watches every keyboard-like device with Raw Input, even while another app has focus. It says which
 /// device each key came from, but can't hide keys from other apps. Create it on the UI thread.
 /// </summary>
-[ExcludeFromCodeCoverage(Justification = "Forwards to the Windows Raw Input API and needs real devices; decisions live in DevicePath.")]
+[ExcludeFromCodeCoverage(Justification = "Forwards to the Windows Raw Input API and needs real devices; decisions live in RawKeyboardReports.")]
 internal sealed class RawKeyboardInput : NativeWindow, IPedalInput
 {
     private const int WmInput = 0x00FF, WmInputDeviceChange = 0x00FE;
     private const uint RidInput = 0x10000003, RidiDeviceName = 0x20000007;
     private const uint InputSink = 0x100, DevNotify = 0x2000;
-    private const int KeyIsUp = 1;
 
-    private readonly Dictionary<nint, string> deviceIds = [];
+    private readonly RawKeyboardReports reports = new(ReadDevicePath);
 
     /// <summary>Registers for keyboard input.</summary>
     /// <exception cref="Win32Exception">Windows refused the registration.</exception>
@@ -38,7 +37,7 @@ internal sealed class RawKeyboardInput : NativeWindow, IPedalInput
     public event Action<KeyChange>? KeyChanged;
 
     /// <inheritdoc/>
-    public event Action? DevicesChanged;
+    public event Action<nint>? DeviceRemoved;
 
     /// <inheritdoc/>
     public void Dispose() => DestroyHandle();
@@ -50,19 +49,18 @@ internal sealed class RawKeyboardInput : NativeWindow, IPedalInput
         {
             OnRawInput(m.LParam);
         }
-        else if (m.Msg == WmInputDeviceChange)
+        else if (m.Msg == WmInputDeviceChange && reports.DeviceChanged(m.WParam))
         {
-            deviceIds.Clear(); // Windows reuses handles.
-            DevicesChanged?.Invoke();
+            DeviceRemoved?.Invoke(m.LParam);
         }
 
         base.WndProc(ref m);
     }
 
-    /// <summary>Reads a device's path and turns it into its id.</summary>
+    /// <summary>Reads a device's path.</summary>
     /// <param name="device">The device's handle.</param>
-    /// <returns>The id, or empty when the path can't be read.</returns>
-    private static string ReadDeviceId(nint device)
+    /// <returns>The path, or empty when it can't be read.</returns>
+    private static string ReadDevicePath(nint device)
     {
         uint length = 0;
         _ = GetRawInputDeviceInfo(device, RidiDeviceName, null, ref length);
@@ -73,7 +71,7 @@ internal sealed class RawKeyboardInput : NativeWindow, IPedalInput
 
         var buffer = new char[length];
         var read = GetRawInputDeviceInfo(device, RidiDeviceName, buffer, ref length);
-        return read is 0 or uint.MaxValue ? string.Empty : DevicePath.ToId(new string(buffer).TrimEnd('\0'));
+        return read is 0 or uint.MaxValue ? string.Empty : new string(buffer).TrimEnd('\0');
     }
 
     /// <summary>Reports the key in one raw input message.</summary>
@@ -82,17 +80,11 @@ internal sealed class RawKeyboardInput : NativeWindow, IPedalInput
     {
         var size = (uint)Marshal.SizeOf<RawKeyReport>();
         var read = GetRawInputData(handle, RidInput, out var input, ref size, (uint)Marshal.SizeOf<RawInputHeader>());
-        if (read is 0 or uint.MaxValue || input.Header.Type != 1 || !DevicePath.IsRealKey(input.Key, input.Header.Device))
+        if (read is not (0 or uint.MaxValue)
+            && reports.Read(input.Header.Type, input.Key, input.Flags, input.Header.Device) is { } change)
         {
-            return;
+            KeyChanged?.Invoke(change);
         }
-
-        if (!deviceIds.TryGetValue(input.Header.Device, out var id))
-        {
-            deviceIds[input.Header.Device] = id = ReadDeviceId(input.Header.Device);
-        }
-
-        KeyChanged?.Invoke(new KeyChange(id, input.Key, (input.Flags & KeyIsUp) == 0));
     }
 
     /// <summary>A device class to register for (RAWINPUTDEVICE).</summary>

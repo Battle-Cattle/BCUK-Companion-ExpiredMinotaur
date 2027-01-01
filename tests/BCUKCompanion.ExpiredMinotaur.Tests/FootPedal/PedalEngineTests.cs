@@ -161,8 +161,29 @@ public sealed class PedalEngineTests
     {
         Setup();
         Down(0);
-        engine.Reset();
+        engine.Remove(0);
         Down(1000);
         Assert.Equal(2, ran.Count);
+    }
+
+    [Fact]
+    public void Two_units_of_one_model_are_timed_apart()
+    {
+        Setup(dbl: true);
+        engine.OnKey(new KeyChange(Device, 66, true, 1), 0);
+        engine.OnKey(new KeyChange(Device, 66, false, 1), 50);
+        engine.OnKey(new KeyChange(Device, 66, true, 2), 100);
+        engine.OnKey(new KeyChange(Device, 66, false, 2), 150);
+        engine.Tick(1000);
+        Assert.Equal([PedalGesture.Tap, PedalGesture.Tap], ran);
+    }
+
+    [Fact]
+    public void An_unidentified_device_never_matches_even_a_pedal_without_an_id()
+    {
+        engine = new PedalEngine([new Pedal { Key = 66, Tap = [new DelayAction()] }], 300, 500);
+        engine.GestureDue += (_, gesture) => ran.Add(gesture);
+        engine.OnKey(new KeyChange(string.Empty, 66, true), 0);
+        Assert.Empty(ran);
     }
 }

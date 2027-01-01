@@ -82,7 +82,7 @@ public sealed class ActionsSettingsWindowTests
         {
             Devices = [Desk],
             Shortcuts = [new BCUKCompanion.Core.Shortcuts.ActionShortcut("Lights", "Ctrl+Alt+L", [action])],
-            Pedals = [new BCUKCompanion.ExpiredMinotaur.FootPedal.Pedal { Name = "Left", Tap = [action] }],
+            Pedals = [new BCUKCompanion.ExpiredMinotaur.FootPedal.Pedal { Name = "Left", DeviceId = "VID_1", Key = 66, Tap = [action] }],
             PedalDoubleTapMs = 250,
             PedalHoldMs = 600,
         });
@@ -96,9 +96,45 @@ public sealed class ActionsSettingsWindowTests
         });
 
         var saved = temp.Store.Load();
-        Assert.Equal("Left", Assert.Single(saved.Pedals).Name);
-        Assert.Equal("Lights", Assert.Single(saved.Shortcuts).Name);
+        var pedal = Assert.Single(saved.Pedals);
+        Assert.Equal(("Left", "VID_1", 66), (pedal.Name, pedal.DeviceId, pedal.Key));
+        Assert.Equal(Desk.Id, Assert.IsType<WizTurnOnAction>(Assert.Single(pedal.Tap)).DeviceId);
+        var shortcut = Assert.Single(saved.Shortcuts);
+        Assert.Equal(("Lights", "Ctrl+Alt+L"), (shortcut.Name, shortcut.Keys));
+        Assert.Equal(Desk.Id, Assert.IsType<WizTurnOnAction>(Assert.Single(shortcut.Actions)).DeviceId);
         Assert.Equal((250, 600), (saved.PedalDoubleTapMs, saved.PedalHoldMs));
+        treadmill.Client.Dispose();
+    }
+
+    [SkippableFact]
+    public void RemovingADevicesActions_ReachesThePedals()
+    {
+        WindowsOnly.Skip();
+        using var temp = new TempActionsStore();
+        var action = new WizTurnOnAction { DeviceId = Desk.Id };
+        var keep = new WizTurnOnAction { DeviceId = Guid.NewGuid() };
+        temp.Store.Save(new ActionsConfig
+        {
+            Devices = [Desk],
+            Pedals = [new BCUKCompanion.ExpiredMinotaur.FootPedal.Pedal { Tap = [action, keep], Hold = [action] }],
+        });
+        var treadmill = new FakeTreadmill();
+        WpfTest.Run(async () =>
+        {
+            var window = new ActionsSettingsWindow(temp.Store, new WizClient(), treadmill.Client);
+            Func<IEventAction, bool> onDesk = a => a is WizTurnOnAction wiz && wiz.DeviceId == Desk.Id;
+            object? Invoke(string name) => typeof(ActionsSettingsWindow)
+                .GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic)?.Invoke(window, [onDesk]);
+
+            Assert.Equal(2, Invoke("CountActions"));
+            Assert.Equal(2, Invoke("RemoveDeviceActions"));
+            WpfTest.Click(window, "Save");
+            await WpfTest.WaitUntil(() => WpfTest.Texts(window).Any(t => t.StartsWith("Saved to")));
+        });
+
+        var pedal = Assert.Single(temp.Store.Load().Pedals);
+        Assert.Equal(keep.DeviceId, Assert.IsType<WizTurnOnAction>(Assert.Single(pedal.Tap)).DeviceId);
+        Assert.Empty(pedal.Hold);
         treadmill.Client.Dispose();
     }
 

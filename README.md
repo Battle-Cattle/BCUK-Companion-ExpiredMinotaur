@@ -42,7 +42,7 @@ The **Shortcuts** tab in **Actions...** runs a list of actions from a key combin
 
 A USB foot pedal that types a key (such as the PCsensor FS2007) can run actions on tap, double tap and hold.
 There is no settings tab for it yet: add it to `%APPDATA%\BCUKCompanion.ExpiredMinotaur\actions-config.json`
-with the app closed, then start the app.
+with the app closed, then start the app. Saving in **Actions...** reloads the pedals.
 
 ```json
 "PedalDoubleTapMs": 300,

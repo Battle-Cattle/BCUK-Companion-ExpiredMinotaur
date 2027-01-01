@@ -11,11 +11,4 @@ public sealed class DevicePathTests
 
     [Fact]
     public void ToId_keeps_a_path_without_parts() => Assert.Equal("ODD", DevicePath.ToId("odd"));
-
-    [Theory]
-    [InlineData(66, 1, true)]
-    [InlineData(255, 1, false)]
-    [InlineData(66, 0, false)]
-    public void IsRealKey_drops_filler_and_typed_keys(int key, int device, bool real) =>
-        Assert.Equal(real, DevicePath.IsRealKey(key, device));
 }

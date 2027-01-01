@@ -134,9 +134,6 @@ internal sealed class GestureRecognizer(bool useDoubleTap, bool useHold, int dou
         return wasTap ? PedalGesture.Tap : null;
     }
 
-    /// <summary>Forgets any press in progress, e.g. when the pedal is unplugged.</summary>
-    public void Reset() => Enter(State.Idle);
-
     /// <summary>Moves to another state.</summary>
     /// <param name="next">The new state.</param>
     /// <param name="deadline">When the state times out, in milliseconds; null for never.</param>

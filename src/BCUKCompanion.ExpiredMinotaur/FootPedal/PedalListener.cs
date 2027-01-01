@@ -29,7 +29,7 @@ internal sealed class PedalListener : IDisposable
         engine.GestureDue += (pedal, gesture) => _ = run($"{pedal.Name} ({Describe(gesture)})", pedal.ActionsFor(gesture));
         timer = timeProvider.CreateTimer(_ => OnTimer(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         input.KeyChanged += OnKeyChanged;
-        input.DevicesChanged += OnDevicesChanged;
+        input.DeviceRemoved += OnDeviceRemoved;
     }
 
     /// <summary>Milliseconds since the listener started.</summary>
@@ -45,7 +45,7 @@ internal sealed class PedalListener : IDisposable
         }
 
         input.KeyChanged -= OnKeyChanged;
-        input.DevicesChanged -= OnDevicesChanged;
+        input.DeviceRemoved -= OnDeviceRemoved;
         input.Dispose();
     }
 
@@ -63,8 +63,9 @@ internal sealed class PedalListener : IDisposable
     /// <param name="change">The key change.</param>
     private void OnKeyChanged(KeyChange change) => Apply(() => engine.OnKey(change, Now));
 
-    /// <summary>Drops presses in progress: an unplugged pedal never sends its release.</summary>
-    private void OnDevicesChanged() => Apply(engine.Reset);
+    /// <summary>Drops an unplugged device's press in progress: it never sends its release.</summary>
+    /// <param name="source">The device that went.</param>
+    private void OnDeviceRemoved(nint source) => Apply(() => engine.Remove(source));
 
     /// <summary>Fires whatever has come due.</summary>
     private void OnTimer() => Apply(() => engine.Tick(Now));

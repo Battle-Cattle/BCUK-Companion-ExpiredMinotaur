@@ -111,8 +111,13 @@ internal static class Program
                     treadmillAutoReconnect.StartAtLaunch();
                 }
             },
-            // Keyboard shortcuts, read again whenever the Shortcuts tab saves.
-            LoadShortcuts = () => store.Load().Shortcuts,
+            // Keyboard shortcuts. The shell reads them again after every save from Actions..., which is
+            // also when the pedals have to pick up what was saved.
+            LoadShortcuts = () =>
+            {
+                pedals?.Reload();
+                return store.Load().Shortcuts;
+            },
             // Foot pedals run their actions the same way shortcuts do.
             OnInputRunnerReady = run => pedals?.Start(store.Load, run, (title, text) => balloon?.Invoke(title, text)),
             // Installs any newer GitHub release in the background, restarting the app, and adds

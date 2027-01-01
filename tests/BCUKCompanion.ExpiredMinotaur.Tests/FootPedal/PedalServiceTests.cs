@@ -87,9 +87,42 @@ public sealed class PedalServiceTests
     {
         using var service = Start(Left());
         Press(true);
-        input.ChangeDevices();
+        input.Remove(0);
         Wait(1000);
         Assert.Empty(ran);
+    }
+
+    [Fact]
+    public void Unplugging_another_device_keeps_a_pending_tap()
+    {
+        using var service = Start(Left());
+        Press(true);
+        Press(false);
+        input.Remove(7);
+        Wait(300);
+        Assert.Equal(["Left (tap) x1"], ran);
+    }
+
+    [Fact]
+    public void Reloading_swaps_in_the_saved_pedals_and_drops_the_press_in_progress()
+    {
+        var config = new ActionsConfig { Pedals = [Left()] };
+        using var service = Start(() => config);
+        Press(true);
+        config = new ActionsConfig { Pedals = [Left() with { Name = "Right" }] };
+        service.Reload();
+        Wait(1000);
+        Assert.Empty(ran);
+        Press(true);
+        Wait(500);
+        Assert.Equal(["Right (hold) x1"], ran);
+    }
+
+    [Fact]
+    public void Reloading_before_starting_does_nothing()
+    {
+        using var service = new PedalService(() => throw new InvalidOperationException(), time);
+        service.Reload();
     }
 
     [Fact]
@@ -127,20 +160,5 @@ public sealed class PedalServiceTests
     {
         using var service = Start(() => throw new IOException("in use"));
         Assert.Equal(["Foot pedal not working: in use"], balloons);
-    }
-
-    private sealed class FakeInput : IPedalInput
-    {
-        public event Action<KeyChange>? KeyChanged;
-
-        public event Action? DevicesChanged;
-
-        public bool Disposed { get; private set; }
-
-        public void Press(KeyChange change) => KeyChanged?.Invoke(change);
-
-        public void ChangeDevices() => DevicesChanged?.Invoke();
-
-        public void Dispose() => Disposed = true;
     }
 }
