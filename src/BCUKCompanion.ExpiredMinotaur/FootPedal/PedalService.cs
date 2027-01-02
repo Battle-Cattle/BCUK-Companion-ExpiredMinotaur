@@ -10,6 +10,7 @@ namespace BCUKCompanion.ExpiredMinotaur.FootPedal;
 internal sealed class PedalService(Func<IPedalInput> createInput, TimeProvider timeProvider) : IDisposable
 {
     private PedalListener? listener;
+    private PedalDetection? detection;
     private (Func<ActionsConfig> Load, Func<string, IReadOnlyList<IEventAction>, Task> Run, Action<string, string> ShowBalloon)? app;
 
     /// <summary>Loads the pedals and listens for them. A problem is shown in a balloon rather than stopping the app.</summary>
@@ -25,11 +26,12 @@ internal sealed class PedalService(Func<IPedalInput> createInput, TimeProvider t
 
     /// <summary>
     /// Replaces the running pedals with the saved ones, dropping presses in progress. The keyboards stay
-    /// registered while there are pedals. Does nothing before <see cref="Start"/>. Call it on the UI thread.
+    /// registered while there are pedals. Does nothing before <see cref="Start"/>, or while a pedal is being
+    /// detected, which reloads when it ends. Call it on the UI thread.
     /// </summary>
     public void Reload()
     {
-        if (app is not var (load, run, showBalloon))
+        if (detection is not null || app is not var (load, run, showBalloon))
         {
             return;
         }
@@ -58,8 +60,31 @@ internal sealed class PedalService(Func<IPedalInput> createInput, TimeProvider t
         }
     }
 
+    /// <summary>
+    /// Waits for a key to learn a pedal from. The pedals stop running until the returned detection is disposed.
+    /// Windows gives a process one keyboard registration, so running pedals lend theirs. Call it on the UI thread.
+    /// </summary>
+    /// <param name="detected">Called once with the key; see <see cref="PedalDetection"/>.</param>
+    /// <returns>The detection, to dispose when done or cancelled.</returns>
+    /// <exception cref="Win32Exception">No pedals were running and Windows refused the registration.</exception>
+    public IDisposable Detect(Action<KeyChange> detected)
+    {
+        detection?.Dispose();
+        return detection = new PedalDetection(listener?.Lend() ?? createInput(), detected, () =>
+        {
+            detection = null;
+            Reload();
+        });
+    }
+
     /// <summary>Stops listening.</summary>
-    public void Dispose() => Stop();
+    public void Dispose()
+    {
+        // Forgotten first, so ending a detection doesn't start the pedals again.
+        app = null;
+        detection?.Dispose();
+        Stop();
+    }
 
     /// <summary>Drops the listener, if there is one.</summary>
     private void Stop()

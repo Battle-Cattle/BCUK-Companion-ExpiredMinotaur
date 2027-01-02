@@ -142,7 +142,8 @@ internal static class Program
             AdditionalMenuItems = new[]
             {
                 SingletonWindowMenuItem.Create("Actions...",
-                    () => new ActionsSettingsWindow(store, wizClient, treadmillClient, () => companionClient, relocator)),
+                    () => new ActionsSettingsWindow(
+                        store, wizClient, treadmillClient, new ActionsWindowOptions(() => companionClient, relocator, pedals))),
             },
         };
     }

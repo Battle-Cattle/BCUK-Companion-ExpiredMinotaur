@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using BCUKCompanion.Core;
 using BCUKCompanion.Core.Actions;
 using BCUKCompanion.ExpiredMinotaur.FootPedal;
+using BCUKCompanion.ExpiredMinotaur.FootPedal.UI;
 using BCUKCompanion.ExpiredMinotaur.Treadmill;
 using BCUKCompanion.ExpiredMinotaur.Treadmill.UI;
 using BCUKCompanion.ExpiredMinotaur.Wiz;
@@ -13,10 +14,19 @@ using TabControl = System.Windows.Controls.TabControl;
 
 namespace BCUKCompanion.ExpiredMinotaur;
 
+/// <summary>What the Actions window can do without.</summary>
+/// <param name="GetCompanionClient">Returns the shell's current client, for live reward and command names; null for local suggestions only.</param>
+/// <param name="Relocator">Finds devices that moved while actions run; while the window is open, a move updates its device list. Null for none.</param>
+/// <param name="Pedals">Detects pedals for the Pedals tab; null leaves "Detect pedal" off.</param>
+internal sealed record ActionsWindowOptions(
+    Func<CompanionClient?>? GetCompanionClient = null,
+    WizDeviceRelocator? Relocator = null,
+    PedalService? Pedals = null);
+
 /// <summary>
 /// The single settings window for every integration: a "Devices" tab for Wiz devices
 /// (<see cref="WizDevicesTab"/>), a treadmill connection panel (<see cref="TreadmillPanel"/>),
-/// a "Shortcuts" tab for keyboard shortcuts,
+/// a "Shortcuts" tab for keyboard shortcuts, a "Pedals" tab for foot pedals (<see cref="PedalsTab"/>),
 /// and one "Event Mappings" tab whose actions can mix Wiz and Treadmill (and Delay) kinds in the
 /// same mapping — replacing the old separate WizSettingsWindow/TreadmillSettingsWindow, each of
 /// which only let a mapping use its own integration's action kinds.
@@ -26,20 +36,20 @@ public sealed class ActionsSettingsWindow : EventActionMappingsWindow<ActionsCon
     private readonly WizClient wizClient;
     private readonly TreadmillClient treadmillClient;
     private readonly ObservableCollection<WizDevice> devices;
+    private readonly ObservableCollection<PedalDraft> pedals;
+    private readonly PedalsTab pedalsTab;
 
     /// <summary>Opens the window on the store's saved devices and mappings.</summary>
     /// <param name="configStore">Loads the initial config and saves the edited one.</param>
     /// <param name="wizClient">Used by device discovery and the Test button.</param>
     /// <param name="treadmillClient">The shared treadmill connection the top panel controls.</param>
-    /// <param name="getCompanionClient">The shell's current client, for live reward/command names.</param>
-    /// <param name="relocator">Finds devices that moved while actions run; while the window is open, a move updates its device list. Null for none.</param>
-    public ActionsSettingsWindow(
+    /// <param name="options">The optional services; null for none of them.</param>
+    internal ActionsSettingsWindow(
         ActionsConfigStore configStore,
         WizClient wizClient,
         TreadmillClient treadmillClient,
-        Func<CompanionClient?>? getCompanionClient = null,
-        WizDeviceRelocator? relocator = null)
-        : base(configStore, configStore.Load(), getCompanionClient)
+        ActionsWindowOptions? options = null)
+        : base(configStore, configStore.Load(), options?.GetCompanionClient)
     {
         this.wizClient = wizClient;
         this.treadmillClient = treadmillClient;
@@ -47,14 +57,23 @@ public sealed class ActionsSettingsWindow : EventActionMappingsWindow<ActionsCon
 
         Title = "Actions";
         Width = 720;
-        Height = 560;
+        Height = 640;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
 
         var treadmillPanel = new TreadmillPanel(treadmillClient);
         var devicesTab = new WizDevicesTab(
             devices,
             wizClient,
-            new WizDevicesTabHost(message => StatusText.Text = message, RemoveDeviceActions, RefreshActionsList, CountActions));
+            new WizDevicesTabHost(message => StatusText.Text = message, RemoveActions, RefreshDeviceLabels, CountActions));
+
+        pedals = new ObservableCollection<PedalDraft>(InitialConfig.Pedals.OfType<Pedal>().Select(p => new PedalDraft(p)));
+        pedalsTab = new PedalsTab(
+            pedals,
+            (InitialConfig.PedalDoubleTapMs, InitialConfig.PedalHoldMs),
+            new PedalsTabHost(
+                BuildPedalActionList,
+                options?.Pedals is { } pedalService ? pedalService.Detect : null,
+                message => StatusText.Text = message));
 
         var tabs = new TabControl
         {
@@ -64,6 +83,7 @@ public sealed class ActionsSettingsWindow : EventActionMappingsWindow<ActionsCon
         tabs.Items.Add(new TabItem { Header = "Event Mappings", Content = BuildMappingsTab() });
 
         tabs.Items.Add(new TabItem { Header = "Shortcuts", Content = BuildShortcutsTab() });
+        tabs.Items.Add(new TabItem { Header = "Pedals", Content = pedalsTab });
 
         var bottomPanel = BuildFooter();
 
@@ -78,9 +98,13 @@ public sealed class ActionsSettingsWindow : EventActionMappingsWindow<ActionsCon
 
         RefreshRewardTitleSuggestions();
 
-        Closed += (_, _) => treadmillPanel.Detach();
+        Closed += (_, _) =>
+        {
+            treadmillPanel.Detach();
+            pedalsTab.CancelDetection();
+        };
 
-        if (relocator is not null)
+        if (options?.Relocator is { } relocator)
         {
             // Raised on the action's thread; the device list belongs to the UI thread.
             EventHandler<WizDeviceRelocated> onRelocated = (_, e) => Dispatcher.InvokeAsync(() => OnDeviceRelocated(e));
@@ -118,32 +142,38 @@ public sealed class ActionsSettingsWindow : EventActionMappingsWindow<ActionsCon
             count += matches(action) ? 1 : 0;
             return false;
         });
-        return count + PedalActionLists().Sum(actions => actions.Count(matches));
+        return count;
     }
 
-    /// <summary>Removes the actions a predicate matches from every mapping, shortcut and pedal.</summary>
-    /// <param name="matches">Returns true for each action to remove.</param>
-    /// <returns>The number removed.</returns>
-    private int RemoveDeviceActions(Func<IEventAction, bool> matches) =>
-        RemoveActions(matches) + PedalActionLists().Sum(actions => actions.RemoveAll(action => matches(action)));
+    /// <summary>Redraws the action lists that name devices, after one was renamed.</summary>
+    private void RefreshDeviceLabels()
+    {
+        RefreshActionsList();
+        pedalsTab.RefreshActions();
+    }
 
-    /// <summary>The window's own copy of every pedal's action lists, saved with the rest.</summary>
-    /// <returns>Three lists per pedal.</returns>
-    private IEnumerable<List<IEventAction>> PedalActionLists() =>
-        InitialConfig.Pedals.OfType<Pedal>().SelectMany(p => new[] { p.Tap, p.DoubleTap, p.Hold });
+    /// <summary>The shell's actions list for one way of pressing the selected pedal.</summary>
+    /// <param name="gesture">How the pedal is pressed.</param>
+    /// <param name="selected">Returns the selected pedal, or null.</param>
+    /// <returns>The list.</returns>
+    private ActionListView BuildPedalActionList(PedalGesture gesture, Func<PedalDraft?> selected) => BuildActionList(
+        () => selected()?.ActionsFor(gesture),
+        () => pedals.Select(p => p.ActionsFor(gesture)),
+        "Add or select a pedal first.",
+        () => $"{selected()?.Name} ({PedalListener.Describe(gesture)})");
 
     /// <summary>Snapshots the window's current devices and mappings for saving or testing.</summary>
     /// <returns>
-    /// A new config holding copies of the device list and the mappings, and the pedal settings as loaded, less any removed with a device.
+    /// A new config holding copies of the device list and the mappings, and the pedals and press times on the Pedals tab.
     /// The shell fills in the shortcuts when it saves.
     /// </returns>
     protected override ActionsConfig BuildConfig() => new()
     {
         Devices = devices.ToList(),
         Mappings = Mappings.ToList(),
-        Pedals = InitialConfig.Pedals,
-        PedalDoubleTapMs = InitialConfig.PedalDoubleTapMs,
-        PedalHoldMs = InitialConfig.PedalHoldMs,
+        Pedals = pedals.Select(p => p.ToPedal()).ToList(),
+        PedalDoubleTapMs = pedalsTab.DoubleTapMs,
+        PedalHoldMs = pedalsTab.HoldMs,
     };
 
     /// <summary>The Wiz and treadmill contexts the mapped actions validate and run against.</summary>
