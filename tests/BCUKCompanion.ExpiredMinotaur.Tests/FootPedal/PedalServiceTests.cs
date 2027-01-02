@@ -199,6 +199,91 @@ public sealed class PedalServiceTests
     }
 
     [Fact]
+    public void Detecting_pauses_the_pedals_until_it_ends()
+    {
+        var inputs = new List<FakeInput>();
+        using var service = new PedalService(
+            () =>
+            {
+                inputs.Add(new FakeInput());
+                return inputs[^1];
+            },
+            time);
+        service.Start(
+            () => new ActionsConfig { Pedals = [Left() with { DoubleTap = [], Hold = [] }] },
+            (name, _) =>
+            {
+                ran.Add(name);
+                return Task.CompletedTask;
+            },
+            (_, _) => { });
+
+        var first = service.Detect(_ => { });
+        var detection = service.Detect(_ => { });
+        service.Reload();
+
+        // The listener's input and the replaced detection's are closed, leaving one registration.
+        Assert.Equal(3, inputs.Count);
+        Assert.Equal([true, true, false], inputs.Select(i => i.Disposed));
+        inputs[2].Press(new KeyChange(Device, 66, true));
+        inputs[2].Press(new KeyChange(Device, 66, false));
+        Assert.Empty(ran);
+
+        detection.Dispose();
+        first.Dispose();
+        Assert.Equal(4, inputs.Count);
+        inputs[3].Press(new KeyChange(Device, 66, true));
+        inputs[3].Press(new KeyChange(Device, 66, false));
+        Assert.Equal(["Left (tap)"], ran);
+    }
+
+    [Fact]
+    public void A_refused_detection_throws_and_leaves_the_pedals_running()
+    {
+        var refuse = false;
+        using var service = new PedalService(
+            () =>
+            {
+                if (!refuse)
+                {
+                    return input;
+                }
+
+                refuse = false;
+                throw new Win32Exception("refused");
+            },
+            time);
+        service.Start(
+            () => new ActionsConfig { Pedals = [Left()] },
+            (name, _) =>
+            {
+                ran.Add(name);
+                return Task.CompletedTask;
+            },
+            (_, _) => { });
+
+        refuse = true;
+        Assert.Throws<Win32Exception>(() => service.Detect(_ => { }));
+
+        Press(true);
+        Wait(500);
+        Assert.Equal(["Left (hold)"], ran);
+    }
+
+    [Fact]
+    public void Disposing_while_detecting_does_not_restart_the_pedals()
+    {
+        var service = Start(Left());
+        service.Detect(_ => { });
+        var before = created;
+
+        service.Dispose();
+
+        Assert.Equal(before, created);
+        Assert.True(input.Disposed);
+    }
+
+    [Fact]
     public void Disposing_stops_listening_and_closes_the_input()
     {
         var service = Start(Left());

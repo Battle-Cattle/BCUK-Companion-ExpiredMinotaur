@@ -65,7 +65,7 @@ internal sealed class PedalListener : IDisposable
     /// <summary>The words for a gesture.</summary>
     /// <param name="gesture">The gesture.</param>
     /// <returns>E.g. "double tap".</returns>
-    private static string Describe(PedalGesture gesture) => gesture switch
+    internal static string Describe(PedalGesture gesture) => gesture switch
     {
         PedalGesture.Tap => "tap",
         PedalGesture.DoubleTap => "double tap",

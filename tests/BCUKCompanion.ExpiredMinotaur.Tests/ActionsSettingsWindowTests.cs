@@ -36,7 +36,9 @@ public sealed class ActionsSettingsWindowTests
 
             Assert.Equal("Actions", window.Title);
             Assert.Single(WpfTest.All<TreadmillPanel>(window));
-            Assert.Equal(["Devices", "Event Mappings", "Shortcuts"], WpfTest.All<TabItem>(window).Select(t => t.Header));
+            Assert.Equal(
+                ["Devices", "Event Mappings", "Shortcuts", "Pedals", "Tap", "Double tap", "Hold"],
+                WpfTest.All<TabItem>(window).Select(t => t.Header));
         });
         treadmill.Client.Dispose();
     }

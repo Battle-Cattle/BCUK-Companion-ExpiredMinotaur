@@ -41,27 +41,17 @@ The **Shortcuts** tab in **Actions...** runs a list of actions from a key combin
 ## Foot pedal
 
 A USB foot pedal that types a key (such as the PCsensor FS2007) can run actions on tap, double tap and hold.
-There is no settings tab for it yet: add it to `%APPDATA%\BCUKCompanion.ExpiredMinotaur\actions-config.json`
-with the app closed, then start the app. Saving in **Actions...** reloads the pedals.
+Set it up on the **Pedals** tab in **Actions...**:
 
-```json
-"PedalDoubleTapMs": 300,
-"PedalHoldMs": 500,
-"Pedals": [
-  {
-    "Name": "Pedal",
-    "DeviceId": "VID_3553&PID_B001&MI_00",
-    "Key": 66,
-    "Tap": [ { "kind": "treadmill.nudgeSpeed", "DeltaKmh": 0.5 } ],
-    "DoubleTap": [],
-    "Hold": []
-  }
-]
-```
+1. Click **Add Pedal**, then **Detect pedal**, and press and release the pedal. Other pedals pause while it waits.
+2. Add actions under **Tap**, **Double tap** and **Hold**.
+3. Click **Save**. The pedals change at once, without a restart.
 
-`DeviceId` and `Key` are the values the standalone BCUK Foot Pedal app saved in
-`%APPDATA%\BcukFootPedal\settings.json`. The pedal's key still reaches the focused app. Close the standalone
-app first, or both will act on a press.
+A tap runs at once when double tap and hold are empty, and hold runs while the pedal is still down. The double
+tap time (300 ms) and hold time (500 ms) apply to every pedal. Deleting a WiZ device removes its pedal actions too.
+
+The pedal's key still reaches the focused app. If you also run the standalone BCUK Foot Pedal app, close it,
+or both will act on a press.
 
 A binding is for a pedal model and key, not one unit: a second pedal of the same model that types the same key
 runs the same actions.
