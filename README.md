@@ -30,8 +30,8 @@ published to the org's GitHub Packages feed.
 ## Bot actions
 
 Mappings can also use the **BCUK bot** actions from the shared tray app (play a sound effect, join or leave
-voice, trigger or set a command, start a raffle, play a shared video). The app asks for their permissions at
-login, so someone logged in before 1.14.1 is asked to log in again. Unticking a permission there stops the
+voice, trigger or set a command, start a raffle, play a shared video, make a clip). The app asks for their permissions at
+login, so someone logged in before 1.17.0 is asked to log in again. Unticking a permission there stops the
 actions that need it.
 
 ## Keyboard shortcuts
@@ -46,6 +46,9 @@ Set it up on the **Pedals** tab in **Actions...**:
 1. Click **Add Pedal**, then **Detect pedal**, and press and release the pedal. Other pedals pause while it waits.
 2. Add actions under **Tap**, **Double tap** and **Hold**.
 3. Click **Save**. The pedals change at once, without a restart.
+
+To clip the stream from the pedal, add a **BCUK bot** action set to **Make a clip**. The bot posts the link in
+your chat.
 
 A tap runs at once when double tap and hold are empty, and hold runs while the pedal is still down. The double
 tap time (300 ms) and hold time (500 ms) apply to every pedal. Deleting a WiZ device removes its pedal actions too.
