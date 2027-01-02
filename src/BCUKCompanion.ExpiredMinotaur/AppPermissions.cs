@@ -21,5 +21,6 @@ internal static class AppPermissions
         ApiPermissions.CommandsManage,
         ApiPermissions.RaffleStart,
         ApiPermissions.VideosPlay,
+        ApiPermissions.ClipsCreate,
     ];
 }

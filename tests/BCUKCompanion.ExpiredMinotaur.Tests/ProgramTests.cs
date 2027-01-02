@@ -51,6 +51,7 @@ public sealed class ProgramTests
 
         Assert.NotEmpty(needed);
         Assert.Contains(ApiPermissions.CompanionEvents, AppPermissions.All);
+        Assert.Contains(ApiPermissions.ClipsCreate, AppPermissions.All);
         Assert.Empty(needed.Except(AppPermissions.All));
     }
 
