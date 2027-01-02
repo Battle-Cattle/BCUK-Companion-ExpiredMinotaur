@@ -14,6 +14,15 @@ using TabControl = System.Windows.Controls.TabControl;
 
 namespace BCUKCompanion.ExpiredMinotaur;
 
+/// <summary>What the Actions window can do without.</summary>
+/// <param name="GetCompanionClient">Returns the shell's current client, for live reward and command names; null for local suggestions only.</param>
+/// <param name="Relocator">Finds devices that moved while actions run; while the window is open, a move updates its device list. Null for none.</param>
+/// <param name="Pedals">Detects pedals for the Pedals tab; null leaves "Detect pedal" off.</param>
+internal sealed record ActionsWindowOptions(
+    Func<CompanionClient?>? GetCompanionClient = null,
+    WizDeviceRelocator? Relocator = null,
+    PedalService? Pedals = null);
+
 /// <summary>
 /// The single settings window for every integration: a "Devices" tab for Wiz devices
 /// (<see cref="WizDevicesTab"/>), a treadmill connection panel (<see cref="TreadmillPanel"/>),
@@ -34,17 +43,13 @@ public sealed class ActionsSettingsWindow : EventActionMappingsWindow<ActionsCon
     /// <param name="configStore">Loads the initial config and saves the edited one.</param>
     /// <param name="wizClient">Used by device discovery and the Test button.</param>
     /// <param name="treadmillClient">The shared treadmill connection the top panel controls.</param>
-    /// <param name="getCompanionClient">The shell's current client, for live reward/command names.</param>
-    /// <param name="relocator">Finds devices that moved while actions run; while the window is open, a move updates its device list. Null for none.</param>
-    /// <param name="pedalService">Detects pedals for the Pedals tab; null leaves "Detect pedal" off.</param>
+    /// <param name="options">The optional services; null for none of them.</param>
     internal ActionsSettingsWindow(
         ActionsConfigStore configStore,
         WizClient wizClient,
         TreadmillClient treadmillClient,
-        Func<CompanionClient?>? getCompanionClient = null,
-        WizDeviceRelocator? relocator = null,
-        PedalService? pedalService = null)
-        : base(configStore, configStore.Load(), getCompanionClient)
+        ActionsWindowOptions? options = null)
+        : base(configStore, configStore.Load(), options?.GetCompanionClient)
     {
         this.wizClient = wizClient;
         this.treadmillClient = treadmillClient;
@@ -67,7 +72,7 @@ public sealed class ActionsSettingsWindow : EventActionMappingsWindow<ActionsCon
             (InitialConfig.PedalDoubleTapMs, InitialConfig.PedalHoldMs),
             new PedalsTabHost(
                 BuildPedalActionList,
-                pedalService is null ? null : pedalService.Detect,
+                options?.Pedals is { } pedalService ? pedalService.Detect : null,
                 message => StatusText.Text = message));
 
         var tabs = new TabControl
@@ -99,7 +104,7 @@ public sealed class ActionsSettingsWindow : EventActionMappingsWindow<ActionsCon
             pedalsTab.CancelDetection();
         };
 
-        if (relocator is not null)
+        if (options?.Relocator is { } relocator)
         {
             // Raised on the action's thread; the device list belongs to the UI thread.
             EventHandler<WizDeviceRelocated> onRelocated = (_, e) => Dispatcher.InvokeAsync(() => OnDeviceRelocated(e));

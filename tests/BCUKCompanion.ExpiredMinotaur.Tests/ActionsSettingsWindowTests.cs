@@ -148,6 +148,33 @@ public sealed class ActionsSettingsWindowTests
     }
 
     [SkippableFact]
+    public void RenamingADevice_RedrawsThePedalActions()
+    {
+        WindowsOnly.Skip();
+        using var temp = new TempActionsStore();
+        temp.Store.Save(new ActionsConfig
+        {
+            Devices = [Desk],
+            Pedals = [new BCUKCompanion.ExpiredMinotaur.FootPedal.Pedal { Tap = [new WizTurnOnAction { DeviceId = Desk.Id }] }],
+        });
+        var treadmill = new FakeTreadmill();
+        WpfTest.Run(() =>
+        {
+            var window = new ActionsSettingsWindow(temp.Store, new WizClient(), treadmill.Client);
+            var tab = WpfTest.All<BCUKCompanion.ExpiredMinotaur.FootPedal.UI.PedalsTab>(window).Single();
+            var actions = WpfTest.All<ListBox>(tab).Last(list => list.Items.Count == 1 && $"{list.Items[0]}".Contains("TurnOn"));
+            var devices = WpfTest.All<ListBox>(WpfTest.All<WizDevicesTab>(window).Single()).Single();
+
+            // As the Devices tab does after a rename.
+            ((System.Collections.ObjectModel.ObservableCollection<WizDevice>)devices.ItemsSource)[0] = Desk with { Name = "Shelf" };
+            CallProtected(window, "RefreshDeviceLabels");
+
+            Assert.Equal("Shelf: TurnOn", $"{actions.Items[0]}");
+        });
+        treadmill.Client.Dispose();
+    }
+
+    [SkippableFact]
     public void CountActions_IncludesShortcutsAndRemovesNothing()
     {
         WindowsOnly.Skip();
@@ -282,7 +309,7 @@ public sealed class ActionsSettingsWindowTests
             temp.Store);
         WpfTest.Run(async () =>
         {
-            var window = new ActionsSettingsWindow(temp.Store, new WizClient(), treadmill.Client, relocator: relocator);
+            var window = new ActionsSettingsWindow(temp.Store, new WizClient(), treadmill.Client, new ActionsWindowOptions(Relocator: relocator));
 
             // An action outside the window finds the device at its new address.
             await Task.Run(() => relocator.RelocateAsync(mac, CancellationToken.None));
@@ -311,7 +338,7 @@ public sealed class ActionsSettingsWindowTests
         var blocker = temp.Store.ConfigFilePath + ".tmp";
         WpfTest.Run(async () =>
         {
-            var window = new ActionsSettingsWindow(temp.Store, new WizClient(), treadmill.Client, relocator: relocator);
+            var window = new ActionsSettingsWindow(temp.Store, new WizClient(), treadmill.Client, new ActionsWindowOptions(Relocator: relocator));
             Directory.CreateDirectory(blocker); // Makes the save fail.
             await Task.Run(() => relocator.RelocateAsync(mac, CancellationToken.None));
             await WpfTest.WaitUntil(() => WpfTest.Texts(window).Any(t => t.Contains("192.168.1.45")));
@@ -342,7 +369,7 @@ public sealed class ActionsSettingsWindowTests
             temp.Store);
         WpfTest.Run(async () =>
         {
-            var window = new ActionsSettingsWindow(temp.Store, new WizClient(), treadmill.Client, relocator: relocator) { ShowActivated = false };
+            var window = new ActionsSettingsWindow(temp.Store, new WizClient(), treadmill.Client, new ActionsWindowOptions(Relocator: relocator)) { ShowActivated = false };
             window.Show();
             window.Close();
 

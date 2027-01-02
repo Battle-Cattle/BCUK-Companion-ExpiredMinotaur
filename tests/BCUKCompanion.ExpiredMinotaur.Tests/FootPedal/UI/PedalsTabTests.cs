@@ -38,7 +38,8 @@ public sealed class PedalsTabTests : IDisposable
 
     // The window comes back as an object, so this class's own signatures name no WPF type (see WindowsOnly).
     private object Open(PedalService? service) =>
-        new ActionsSettingsWindow(temp.Store, new WizClient(), treadmill.Client, pedalService: service);
+        new ActionsSettingsWindow(
+            temp.Store, new WizClient(), treadmill.Client, new ActionsWindowOptions(Pedals: service));
 
     private void PressAndRelease(int key)
     {
@@ -110,6 +111,47 @@ public sealed class PedalsTabTests : IDisposable
         });
 
         Assert.All(inputs, i => Assert.True(i.Disposed));
+    }
+
+    [SkippableFact]
+    public void While_detecting_keys_do_nothing_and_a_press_cancelled_in_time_is_ignored()
+    {
+        WindowsOnly.Skip();
+        temp.Store.Save(new ActionsConfig { Pedals = [new Pedal { Name = "Left" }] });
+        using var service = Service();
+        WpfTest.Run(async () =>
+        {
+            var window = (ActionsSettingsWindow)Open(service);
+            window.ShowActivated = false;
+            window.Show();
+            var tab = WpfTest.All<PedalsTab>(window).Single();
+            // Selects the Pedals tab, so the pedal's column has a presentation source for key events.
+            WpfTest.All<TabControl>(window).First().SelectedIndex = 3;
+            tab.UpdateLayout();
+            bool Swallowed()
+            {
+                var source = System.Windows.PresentationSource.FromVisual(window)!;
+                var press = new System.Windows.Input.KeyEventArgs(
+                    System.Windows.Input.Keyboard.PrimaryDevice, source, 0, System.Windows.Input.Key.Enter)
+                {
+                    RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent,
+                };
+                tab.RaiseEvent(press);
+                return press.Handled;
+            }
+
+            Assert.False(Swallowed());
+            WpfTest.Click(tab, "Detect pedal");
+            Assert.True(Swallowed());
+
+            // Reported, but cancelled before the window gets to it.
+            PressAndRelease(66);
+            WpfTest.Click(tab, "Cancel");
+            await Task.Delay(100);
+
+            Assert.Contains("No pedal detected yet", WpfTest.Texts(tab));
+            window.Close();
+        });
     }
 
     [SkippableFact]
