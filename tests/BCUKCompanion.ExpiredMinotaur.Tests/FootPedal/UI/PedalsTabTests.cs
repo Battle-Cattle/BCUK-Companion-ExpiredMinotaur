@@ -63,7 +63,11 @@ public sealed class PedalsTabTests : IDisposable
             name.Text = "Left";
             boxes.Single(b => b.Text == "300").Text = "250";
             boxes.Single(b => b.Text == "500").Text = "nonsense";
-            Assert.Contains(WpfTest.Texts(tab), t => t.StartsWith("Enter a time from"));
+            var warning = WpfTest.All<TextBlock>(tab).Single(t => t.Text.StartsWith("Enter a time from"));
+            boxes.Single(b => b.Text == "250").Text = "260";
+            // Still wrong in the other box.
+            Assert.Equal(System.Windows.Visibility.Visible, warning.Visibility);
+            boxes.Single(b => b.Text == "260").Text = "250";
 
             WpfTest.Click(tab, "Detect pedal");
             PressAndRelease(66);

@@ -49,6 +49,9 @@ internal sealed class PedalsTab : DockPanel
     // The detection waiting for a press; null when none is.
     private IDisposable? detection;
 
+    private readonly PressTime doubleTap;
+    private readonly PressTime hold;
+
     // Counts detections, so a press reported for a cancelled one is ignored.
     private int detectionNumber;
 
@@ -60,7 +63,8 @@ internal sealed class PedalsTab : DockPanel
     {
         this.pedals = pedals;
         this.host = host;
-        (DoubleTapMs, HoldMs) = times;
+        doubleTap = new PressTime(times.DoubleTapMs);
+        hold = new PressTime(times.HoldMs);
         Margin = new Thickness(0, 12, 0, 12);
 
         pedalsList.ItemsSource = pedals;
@@ -81,10 +85,10 @@ internal sealed class PedalsTab : DockPanel
     }
 
     /// <summary>How long after a pedal comes up a second press still makes a double tap, in milliseconds.</summary>
-    public int DoubleTapMs { get; private set; }
+    public int DoubleTapMs => doubleTap.Value;
 
     /// <summary>How long a pedal must stay down to count as held, in milliseconds.</summary>
-    public int HoldMs { get; private set; }
+    public int HoldMs => hold.Value;
 
     /// <summary>The selected pedal, or null.</summary>
     private PedalDraft? Selected => pedalsList.SelectedItem as PedalDraft;
@@ -165,31 +169,32 @@ internal sealed class PedalsTab : DockPanel
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
         row.Children.Add(new TextBlock { Text = "Double tap time (ms)", VerticalAlignment = VerticalAlignment.Center });
-        row.Children.Add(TimeBox(DoubleTapMs, value => DoubleTapMs = value));
+        row.Children.Add(TimeBox(doubleTap));
         row.Children.Add(new TextBlock { Text = "Hold time (ms)", VerticalAlignment = VerticalAlignment.Center });
-        row.Children.Add(TimeBox(HoldMs, value => HoldMs = value));
+        row.Children.Add(TimeBox(hold));
         return new StackPanel { Children = { row, timeProblem } };
     }
 
-    /// <summary>A box for one press time. Text that isn't a usable time leaves the time as it was.</summary>
-    /// <param name="value">The time to show.</param>
-    /// <param name="store">Takes each usable time typed.</param>
+    /// <summary>A box for one press time.</summary>
+    /// <param name="time">The time it edits.</param>
     /// <returns>The box.</returns>
-    private TextBox TimeBox(int value, Action<int> store)
+    private TextBox TimeBox(PressTime time)
     {
-        var box = new TextBox { Width = 60, Margin = new Thickness(8, 0, 16, 0), Text = $"{value}" };
+        var box = new TextBox { Width = 60, Margin = new Thickness(8, 0, 16, 0), Text = time.Text };
         box.TextChanged += (_, _) =>
         {
-            var usable = PedalDraft.TryParseTime(box.Text, out var typed);
-            if (usable)
-            {
-                store(typed);
-            }
-
-            timeProblem.Text = $"Enter a time from {PedalDraft.MinTimeMs} to {PedalDraft.MaxTimeMs} ms. The last usable time is kept.";
-            timeProblem.Visibility = usable ? Visibility.Collapsed : Visibility.Visible;
+            time.Text = box.Text;
+            ShowTimeProblem();
         };
+        box.LostKeyboardFocus += (_, _) => time.Finish();
         return box;
+    }
+
+    /// <summary>Warns while either box holds something that can't be used.</summary>
+    private void ShowTimeProblem()
+    {
+        timeProblem.Text = $"Enter a time from {PedalDraft.MinTimeMs} to {PedalDraft.MaxTimeMs} ms. The previous time is kept.";
+        timeProblem.Visibility = doubleTap.Usable && hold.Usable ? Visibility.Collapsed : Visibility.Visible;
     }
 
     /// <summary>Shows the selected pedal; its column is disabled when none is.</summary>

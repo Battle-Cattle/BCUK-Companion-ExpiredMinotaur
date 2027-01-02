@@ -61,38 +61,20 @@ internal sealed class PedalService(Func<IPedalInput> createInput, TimeProvider t
     }
 
     /// <summary>
-    /// Waits for a key to learn a pedal from. The pedals stop running until the returned detection is disposed,
-    /// because Windows gives a process one keyboard registration. Call it on the UI thread.
+    /// Waits for a key to learn a pedal from. The pedals stop running until the returned detection is disposed.
+    /// Windows gives a process one keyboard registration, so running pedals lend theirs. Call it on the UI thread.
     /// </summary>
     /// <param name="detected">Called once with the key; see <see cref="PedalDetection"/>.</param>
     /// <returns>The detection, to dispose when done or cancelled.</returns>
-    /// <exception cref="Win32Exception">Windows refused the registration; the pedals are listening again.</exception>
+    /// <exception cref="Win32Exception">No pedals were running and Windows refused the registration.</exception>
     public IDisposable Detect(Action<KeyChange> detected)
     {
-        // Forgotten first, so ending it doesn't start the pedals in between.
-        var previous = detection;
-        detection = null;
-        previous?.Dispose();
-        Stop();
-        try
+        detection?.Dispose();
+        return detection = new PedalDetection(listener?.Lend() ?? createInput(), detected, () =>
         {
-            PedalDetection? started = null;
-            started = new PedalDetection(createInput(), detected, () =>
-            {
-                // A replaced detection leaves the pedals to the one that replaced it.
-                if (detection == started)
-                {
-                    detection = null;
-                    Reload();
-                }
-            });
-            return detection = started;
-        }
-        catch (Win32Exception)
-        {
+            detection = null;
             Reload();
-            throw;
-        }
+        });
     }
 
     /// <summary>Stops listening.</summary>

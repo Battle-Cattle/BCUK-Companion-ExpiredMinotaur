@@ -199,75 +199,81 @@ public sealed class PedalServiceTests
     }
 
     [Fact]
-    public void Detecting_pauses_the_pedals_until_it_ends()
+    public void Detecting_borrows_the_running_input_and_pauses_the_pedals_until_it_ends()
     {
-        var inputs = new List<FakeInput>();
-        using var service = new PedalService(
-            () =>
-            {
-                inputs.Add(new FakeInput());
-                return inputs[^1];
-            },
-            time);
-        service.Start(
-            () => new ActionsConfig { Pedals = [Left() with { DoubleTap = [], Hold = [] }] },
-            (name, _) =>
-            {
-                ran.Add(name);
-                return Task.CompletedTask;
-            },
-            (_, _) => { });
+        using var service = Start(Left() with { DoubleTap = [], Hold = [] });
+        var detected = new List<KeyChange>();
 
         var first = service.Detect(_ => { });
-        var detection = service.Detect(_ => { });
+        var detection = service.Detect(detected.Add);
         service.Reload();
+        Press(true);
+        Press(false);
 
-        // The listener's input and the replaced detection's are closed, leaving one registration.
-        Assert.Equal(3, inputs.Count);
-        Assert.Equal([true, true, false], inputs.Select(i => i.Disposed));
-        inputs[2].Press(new KeyChange(Device, 66, true));
-        inputs[2].Press(new KeyChange(Device, 66, false));
+        Assert.Equal(1, created);
+        Assert.False(input.Disposed);
         Assert.Empty(ran);
+        Assert.Single(detected);
 
         detection.Dispose();
         first.Dispose();
-        Assert.Equal(4, inputs.Count);
-        inputs[3].Press(new KeyChange(Device, 66, true));
-        inputs[3].Press(new KeyChange(Device, 66, false));
-        Assert.Equal(["Left (tap)"], ran);
+        Press(true);
+        Press(false);
+        Assert.Equal(["Left (tap) x1"], ran);
     }
 
     [Fact]
-    public void A_refused_detection_throws_and_leaves_the_pedals_running()
+    public void A_key_held_when_detection_starts_is_not_detected()
     {
-        var refuse = false;
-        using var service = new PedalService(
-            () =>
-            {
-                if (!refuse)
-                {
-                    return input;
-                }
+        using var service = Start(Left());
+        var detected = new List<KeyChange>();
+        Press(true);
 
-                refuse = false;
-                throw new Win32Exception("refused");
-            },
-            time);
-        service.Start(
-            () => new ActionsConfig { Pedals = [Left()] },
-            (name, _) =>
-            {
-                ran.Add(name);
-                return Task.CompletedTask;
-            },
-            (_, _) => { });
-
-        refuse = true;
-        Assert.Throws<Win32Exception>(() => service.Detect(_ => { }));
+        using var detection = service.Detect(detected.Add);
+        Press(true);
+        Press(false);
+        Assert.Empty(detected);
 
         Press(true);
-        Wait(500);
-        Assert.Equal(["Left (hold)"], ran);
+        Press(false);
+        Assert.Single(detected);
+    }
+
+    [Fact]
+    public void A_pedal_held_when_detection_is_cancelled_runs_nothing_until_released()
+    {
+        using var service = Start(Left() with { DoubleTap = [], Hold = [] });
+        var detection = service.Detect(_ => { });
+        Press(true);
+
+        detection.Dispose();
+        Press(true);
+        Press(false);
+        Assert.Empty(ran);
+
+        Press(true);
+        Press(false);
+        Assert.Equal(["Left (tap) x1"], ran);
+    }
+
+    [Fact]
+    public void Without_saved_pedals_detection_reads_the_keyboards_only_while_it_lasts()
+    {
+        using var service = Start();
+        var detection = service.Detect(_ => { });
+        Assert.Equal(1, created);
+
+        detection.Dispose();
+
+        Assert.True(input.Disposed);
+    }
+
+    [Fact]
+    public void A_refused_detection_throws()
+    {
+        using var service = new PedalService(() => throw new Win32Exception("refused"), time);
+
+        Assert.Throws<Win32Exception>(() => service.Detect(_ => { }));
     }
 
     [Fact]
@@ -275,11 +281,10 @@ public sealed class PedalServiceTests
     {
         var service = Start(Left());
         service.Detect(_ => { });
-        var before = created;
 
         service.Dispose();
 
-        Assert.Equal(before, created);
+        Assert.Equal(1, created);
         Assert.True(input.Disposed);
     }
 

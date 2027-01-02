@@ -100,3 +100,22 @@ internal sealed class PedalDraft
     /// <returns>The name.</returns>
     public override string ToString() => Name;
 }
+
+/// <summary>A double tap or hold time while it's being typed. Text that isn't a usable time keeps the last one finished.</summary>
+/// <param name="saved">The saved time, in milliseconds.</param>
+internal sealed class PressTime(int saved)
+{
+    private int kept = saved;
+
+    /// <summary>What's in the box.</summary>
+    public string Text { get; set; } = saved.ToString(CultureInfo.CurrentCulture);
+
+    /// <summary>Whether <see cref="Text"/> is a usable time.</summary>
+    public bool Usable => PedalDraft.TryParseTime(Text, out _);
+
+    /// <summary>The time to save, in milliseconds: the typed one, or the last one finished when it isn't usable.</summary>
+    public int Value => PedalDraft.TryParseTime(Text, out var typed) ? typed : kept;
+
+    /// <summary>Keeps the time once the user has finished typing it, e.g. on leaving the box.</summary>
+    public void Finish() => kept = Value;
+}

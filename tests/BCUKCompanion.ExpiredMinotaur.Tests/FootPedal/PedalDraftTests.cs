@@ -43,6 +43,22 @@ public sealed class PedalDraftTests
         Assert.False(new PedalDraft("a").SharesKeyWith(new PedalDraft("b")));
     }
 
+    [Fact]
+    public void An_unusable_time_keeps_the_last_one_finished_not_a_part_typed_one()
+    {
+        var time = new PressTime(500);
+        time.Text = "600";
+        time.Text = "6000";
+        Assert.False(time.Usable);
+        Assert.Equal(500, time.Value);
+
+        time.Text = "700";
+        time.Finish();
+        time.Text = "nonsense";
+        time.Finish();
+        Assert.Equal(700, time.Value);
+    }
+
     [Theory]
     [InlineData("50", true)]
     [InlineData("5000", true)]

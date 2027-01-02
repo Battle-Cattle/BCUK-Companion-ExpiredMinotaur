@@ -14,6 +14,8 @@ internal sealed class PedalListener : IDisposable
     private readonly HashSet<(nint Source, int Key)> held = [];
     private readonly HashSet<(nint Source, int Key)> ignoredUntilReleased = [];
     private PedalEngine engine;
+    private ActionsConfig config;
+    private LentInput? lent;
     private bool disposed;
 
     /// <summary>Starts listening.</summary>
@@ -28,6 +30,7 @@ internal sealed class PedalListener : IDisposable
         this.timeProvider = timeProvider;
         this.run = run;
         started = timeProvider.GetTimestamp();
+        this.config = config;
         engine = CreateEngine(config);
         timer = timeProvider.CreateTimer(_ => OnTimer(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         input.KeyChanged += OnKeyChanged;
@@ -41,12 +44,28 @@ internal sealed class PedalListener : IDisposable
     /// Swaps in saved pedals without registering for input again. Presses in progress are dropped, and a key
     /// still down is ignored until it is released, so its auto-repeat can't count as a new press.
     /// </summary>
-    /// <param name="config">The pedals and press times.</param>
-    public void Update(ActionsConfig config) => Apply(() =>
+    /// <param name="saved">The pedals and press times.</param>
+    public void Update(ActionsConfig saved) => Apply(() =>
     {
-        engine = CreateEngine(config);
-        ignoredUntilReleased.UnionWith(held);
+        config = saved;
+        Restart();
     });
+
+    /// <summary>
+    /// Hands the keys to someone else, running no pedals until the returned input is disposed. It shares this
+    /// registration, so nothing has to be registered again. Keys already down are left out until released.
+    /// </summary>
+    /// <returns>The keys pressed from now on.</returns>
+    public IPedalInput Lend()
+    {
+        var borrowed = new LentInput(this);
+        Apply(() =>
+        {
+            lent = borrowed;
+            Restart();
+        });
+        return borrowed;
+    }
 
     /// <summary>Stops listening.</summary>
     public void Dispose()
@@ -99,9 +118,36 @@ internal sealed class PedalListener : IDisposable
 
         // The release of an ignored key ends the ignoring, and is ignored itself.
         var ignored = change.IsDown ? ignoredUntilReleased.Contains(key) : ignoredUntilReleased.Remove(key);
-        if (!ignored)
+        if (ignored)
+        {
+            return;
+        }
+
+        if (lent is { } borrower)
+        {
+            borrower.Raise(change);
+        }
+        else
         {
             engine.OnKey(change, Now);
+        }
+    });
+
+    /// <summary>Drops presses in progress, and ignores the keys still down until they're released.</summary>
+    private void Restart()
+    {
+        engine = CreateEngine(config);
+        ignoredUntilReleased.UnionWith(held);
+    }
+
+    /// <summary>Runs the pedals again once the keys are handed back.</summary>
+    /// <param name="borrowed">The input being disposed; ignored if it was since replaced.</param>
+    private void TakeBack(LentInput borrowed) => Apply(() =>
+    {
+        if (lent == borrowed)
+        {
+            lent = null;
+            Restart();
         }
     });
 
@@ -134,5 +180,27 @@ internal sealed class PedalListener : IDisposable
                 : Timeout.InfiniteTimeSpan;
             timer.Change(wait, Timeout.InfiniteTimeSpan);
         }
+    }
+
+    /// <summary>The listener's keys, while someone else has them.</summary>
+    /// <param name="owner">The listener to hand them back to.</param>
+    private sealed class LentInput(PedalListener owner) : IPedalInput
+    {
+        /// <inheritdoc/>
+        public event Action<KeyChange>? KeyChanged;
+
+        /// <inheritdoc/>
+        public event Action<nint>? DeviceRemoved
+        {
+            add { }
+            remove { }
+        }
+
+        /// <summary>Passes a key change to the borrower.</summary>
+        /// <param name="change">The key change.</param>
+        public void Raise(KeyChange change) => KeyChanged?.Invoke(change);
+
+        /// <inheritdoc/>
+        public void Dispose() => owner.TakeBack(this);
     }
 }
