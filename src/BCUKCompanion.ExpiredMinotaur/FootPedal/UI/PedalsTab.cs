@@ -69,6 +69,7 @@ internal sealed class PedalsTab : DockPanel
 
         pedalsList.ItemsSource = pedals;
         var timesPanel = BuildTimes();
+        ShowTimeProblem();
         var listPanel = BuildPedalList();
         BuildDetails();
         SetDock(timesPanel, Dock.Bottom);

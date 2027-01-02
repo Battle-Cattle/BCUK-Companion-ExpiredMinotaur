@@ -269,6 +269,20 @@ public sealed class PedalServiceTests
     }
 
     [Fact]
+    public void A_borrowed_detection_hears_of_unplugged_devices()
+    {
+        using var service = Start(Left());
+        var detected = new List<KeyChange>();
+        using var detection = service.Detect(detected.Add);
+        Press(true);
+
+        input.Remove(0);
+        Press(false);
+
+        Assert.Empty(detected);
+    }
+
+    [Fact]
     public void A_refused_detection_throws()
     {
         using var service = new PedalService(() => throw new Win32Exception("refused"), time);

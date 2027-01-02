@@ -42,6 +42,17 @@ public sealed class PedalDetectionTests
     }
 
     [Fact]
+    public void Forgets_the_presses_of_an_unplugged_device()
+    {
+        using var detection = Start();
+        Press(66, true, source: 1);
+        input.Remove(1);
+        Press(66, false, source: 1);
+
+        Assert.Empty(detected);
+    }
+
+    [Fact]
     public void Disposing_closes_the_input_once_and_stops_reporting()
     {
         var detection = Start();

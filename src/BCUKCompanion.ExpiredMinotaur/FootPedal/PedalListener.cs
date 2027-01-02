@@ -158,6 +158,7 @@ internal sealed class PedalListener : IDisposable
         held.RemoveWhere(k => k.Source == source);
         ignoredUntilReleased.RemoveWhere(k => k.Source == source);
         engine.Remove(source);
+        lent?.Remove(source);
     });
 
     /// <summary>Fires whatever has come due.</summary>
@@ -190,15 +191,15 @@ internal sealed class PedalListener : IDisposable
         public event Action<KeyChange>? KeyChanged;
 
         /// <inheritdoc/>
-        public event Action<nint>? DeviceRemoved
-        {
-            add { }
-            remove { }
-        }
+        public event Action<nint>? DeviceRemoved;
 
         /// <summary>Passes a key change to the borrower.</summary>
         /// <param name="change">The key change.</param>
         public void Raise(KeyChange change) => KeyChanged?.Invoke(change);
+
+        /// <summary>Tells the borrower a device went.</summary>
+        /// <param name="source">The device that went.</param>
+        public void Remove(nint source) => DeviceRemoved?.Invoke(source);
 
         /// <inheritdoc/>
         public void Dispose() => owner.TakeBack(this);

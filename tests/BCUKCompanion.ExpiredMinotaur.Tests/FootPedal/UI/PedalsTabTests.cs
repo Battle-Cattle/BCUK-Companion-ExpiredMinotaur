@@ -159,6 +159,22 @@ public sealed class PedalsTabTests : IDisposable
     }
 
     [SkippableFact]
+    public void An_unusable_saved_time_is_warned_about_on_opening()
+    {
+        WindowsOnly.Skip();
+        temp.Store.Save(new ActionsConfig { PedalHoldMs = 10000 });
+        using var service = Service();
+        WpfTest.Run(() =>
+        {
+            var tab = WpfTest.All<PedalsTab>((ActionsSettingsWindow)Open(service)).Single();
+            var warning = WpfTest.All<TextBlock>(tab).Single(t => t.Text.StartsWith("Enter a time from"));
+
+            Assert.Equal(System.Windows.Visibility.Visible, warning.Visibility);
+            Assert.Equal(10000, tab.HoldMs);
+        });
+    }
+
+    [SkippableFact]
     public void Removing_pedals_and_a_refused_detection_are_reported()
     {
         WindowsOnly.Skip();

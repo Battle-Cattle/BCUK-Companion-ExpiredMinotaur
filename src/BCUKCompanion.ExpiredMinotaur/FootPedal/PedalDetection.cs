@@ -23,6 +23,7 @@ internal sealed class PedalDetection : IDisposable
         this.detected = detected;
         this.ended = ended;
         input.KeyChanged += OnKeyChanged;
+        input.DeviceRemoved += OnDeviceRemoved;
     }
 
     /// <summary>Stops waiting. Don't call it from inside <c>detected</c>, which the input is still raising.</summary>
@@ -35,9 +36,14 @@ internal sealed class PedalDetection : IDisposable
 
         disposed = true;
         input.KeyChanged -= OnKeyChanged;
+        input.DeviceRemoved -= OnDeviceRemoved;
         input.Dispose();
         ended();
     }
+
+    /// <summary>Forgets an unplugged device's presses: its source can be reused by another device.</summary>
+    /// <param name="source">The device that went.</param>
+    private void OnDeviceRemoved(nint source) => pressed.RemoveWhere(k => k.Source == source);
 
     /// <summary>Reports the first release of a key that also went down while waiting.</summary>
     /// <param name="change">The key change.</param>
